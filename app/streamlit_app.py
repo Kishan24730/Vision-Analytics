@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import sqlite3
@@ -18,6 +19,13 @@ import pandas as pd
 import streamlit as st
 import yaml
 from PIL import Image, ImageDraw
+
+import analyst.schemas as _schemas
+import analyst.store as _store
+
+if "rule_severity" not in _schemas.Alert.model_fields:
+    importlib.reload(_schemas)
+    importlib.reload(_store)
 
 from analyst.agent import answer_question, summarize_video
 from analyst.features import load_features
@@ -532,28 +540,35 @@ def main() -> None:
             frame_idx_map = {f["frame_id"]: i for i, f in enumerate(frames)}
             for a in filtered_alerts:
                 col = SEVERITY_COLORS.get(a.severity, "#38BDF8")
+                a_rule_sev = getattr(a, "rule_severity", None)
+                a_llm_sev = getattr(a, "llm_severity", None)
+                a_llm_rec = getattr(a, "llm_recommendation", None)
+                a_rule_trace = getattr(a, "rule_trace", None)
+                a_why = getattr(a, "why_it_matters", None)
+                a_ev_fids = getattr(a, "evidence_frame_ids", []) or []
+
                 llm_sev_pill = ""
-                if flags.llm_severity and (a.rule_severity or a.llm_severity):
-                    r_sev = a.rule_severity or a.severity
-                    l_sev = a.llm_severity or r_sev
+                if flags.llm_severity and (a_rule_sev or a_llm_sev):
+                    r_sev = a_rule_sev or a.severity
+                    l_sev = a_llm_sev or r_sev
                     l_col = SEVERITY_COLORS.get(l_sev, "#38BDF8")
                     llm_sev_pill = (
                         f'<span class="pill" style="background:{l_col}22;color:{l_col};border:1px dashed {l_col};">'
                         f'LLM: {l_sev} (Rule: {r_sev})</span>'
                     )
                 rec_line = a.recommendation
-                if flags.llm_severity and a.llm_recommendation and a.llm_recommendation != a.recommendation:
-                    rec_line = f"{a.llm_recommendation} (Rule default: {a.recommendation})"
+                if flags.llm_severity and a_llm_rec and a_llm_rec != a.recommendation:
+                    rec_line = f"{a_llm_rec} (Rule default: {a.recommendation})"
                 trace_html = ""
-                if flags.alert_evidence and a.rule_trace:
+                if flags.alert_evidence and a_rule_trace:
                     trace_html += (
                         f'<div style="font-size:0.82rem;color:#93C5FD;margin-top:0.35rem;">'
-                        f'📐 <strong>Rule Trace:</strong> <code>{a.rule_trace}</code></div>'
+                        f'📐 <strong>Rule Trace:</strong> <code>{a_rule_trace}</code></div>'
                     )
-                if flags.alert_evidence and a.why_it_matters:
+                if flags.alert_evidence and a_why:
                     trace_html += (
                         f'<div style="font-size:0.82rem;color:#94A3B8;margin-top:0.2rem;">'
-                        f'🎯 <strong>Why it matters:</strong> {a.why_it_matters}</div>'
+                        f'🎯 <strong>Why it matters:</strong> {a_why}</div>'
                     )
                 st.markdown(
                     f"""
@@ -572,7 +587,7 @@ def main() -> None:
                     """,
                     unsafe_allow_html=True,
                 )
-                ev_fids = (a.evidence_frame_ids if (flags.alert_evidence and a.evidence_frame_ids) else a.frame_ids)[:3]
+                ev_fids = (a_ev_fids if (flags.alert_evidence and a_ev_fids) else a.frame_ids)[:3]
                 valid_fids = [fid for fid in ev_fids if fid in frame_idx_map]
                 if valid_fids:
                     exp_title = (
@@ -581,8 +596,8 @@ def main() -> None:
                         else f"Inspect Frame #{valid_fids[0]} ({a.rule_id})"
                     )
                     with st.expander(exp_title):
-                        if flags.alert_evidence and a.rule_trace:
-                            st.info(f"**Rule Values:** `{a.rule_trace}`  \n**Why it matters:** {a.why_it_matters or ''}")
+                        if flags.alert_evidence and a_rule_trace:
+                            st.info(f"**Rule Values:** `{a_rule_trace}`  \n**Why it matters:** {a_why or ''}")
                         labels = ["First", "Peak", "Last"] if len(valid_fids) == 3 else ["First", "Latest"] if len(valid_fids) == 2 else ["Trigger"]
                         cols_ev = st.columns(len(valid_fids))
                         for idx_c, (efid, lbl_ev) in enumerate(zip(valid_fids, labels)):
