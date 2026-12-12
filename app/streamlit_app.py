@@ -19,6 +19,7 @@ from analyst.store import AnalystStore
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 ZONES_PATH = ROOT_DIR / "config" / "zones.yaml"
+WALKTHROUGH_VIDEO = ROOT_DIR / "data" / "video" / "walkthrough.mp4"
 
 SCENARIOS: dict[str, Path] = {
     "Real Night Patrol (Cork Terminal)": ROOT_DIR / "data" / "analyst.db",
@@ -138,6 +139,9 @@ CUSTOM_CSS = """
     border-radius: 3px;
     border: 1px solid rgba(255, 255, 255, 0.5);
     vertical-align: middle;
+}
+[data-testid="stMetricValue"] {
+    font-size: 1.25rem !important;
 }
 </style>
 """
@@ -458,14 +462,22 @@ def main() -> None:
 
     # --- TAB 3: FRAMES & TELEMETRY ---
     with tab_frames:
+        if selected_name.startswith("Real Night Patrol") and WALKTHROUGH_VIDEO.exists():
+            with st.expander("🎬 Watch Full Annotated Patrol Video (with Synced Voiceover)", expanded=False):
+                st.video(str(WALKTHROUGH_VIDEO))
+                st.caption(
+                    "Full 89.2 s patrol summary (2x playback, 447 frames): red boxes indicate restricted zones "
+                    "(`dock`, `garage`), green boxes indicate open zones (`main gate`, `perimeter`), synced with RGB event logs and alerts."
+                )
+
         if not frames:
             st.info("No frames available.")
         else:
             ctrl1, ctrl2, ctrl3 = st.columns([3, 1, 1])
             with ctrl2:
-                show_zones = st.toggle("Zone Polygons", value=True)
+                show_zones = st.toggle("Zones", value=True)
             with ctrl3:
-                show_boxes = st.toggle("Bounding Boxes", value=True)
+                show_boxes = st.toggle("Boxes", value=True)
             with ctrl1:
                 pos = st.slider(
                     "Timeline Frame",
