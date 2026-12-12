@@ -7,30 +7,32 @@ CPU-only drone security analyst pipeline built for the FlytBase Agentic AI Engin
 `run.py` uses Python's standard library only. It checks whether required dependencies are installed in the active Python or `.venv/`; if missing, it creates `.venv/`, installs the matching requirements (`requirements-pipeline.txt` or `requirements-app.txt`), and runs the requested command:
 
 ```bash
-# Run Phase 1 unit tests
-python run.py test -v tests/test_schemas.py tests/test_text_adapter.py tests/test_zones.py tests/test_color.py
+# Run full test suite (Phase 1 + Phase 2)
+python run.py test -q
 
 # Inspect text scenario adapter
 python run.py text data/scenarios/repeat_truck.json
 
 # Run CPU YOLOv8n + ByteTrack video inspection and save 5 debug frames
 python run.py dump
+
+# Build SQLite + FTS5 index from video or text scenario
+python run.py build --source video
+python run.py build --source text --scenario data/scenarios/night_loiter.json
 ```
 
 ## Video Source & License
 
-- **Clip:** `data/video/clip.mp4` (60.6 s, 1280×720 H.264, transcoded from original 1920×1080 WebM)
-- **Original Title:** *Cruce de Eje 3 y Avenida Cuauhtémoc* (drone aerial footage of intersection traffic & pedestrians in Mexico City)
+- **Clip:** `data/video/clip.mp4` (60.6 s, 1280x720 H.264, transcoded from original 1920x1080 WebM)
+- **Original Title:** *Distribuidor Vial San Antonio* (oblique aerial drone footage of highway overpass traffic in Mexico City)
 - **Author:** ProtoplasmaKid (Wikimedia Commons)
-- **Source URL:** https://commons.wikimedia.org/wiki/File:Cruce_de_Eje_3_y_Avenida_Cuauhtemoc.webm
+- **Source URL:** https://commons.wikimedia.org/wiki/File:Distribuidor_Vial_San_Antonio.webm
 - **License:** CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0)
 
 ## Known Honest Perception Limitations
 
-- Standard COCO-pretrained `yolov8n` (`imgsz=640`, CPU) is trained mostly on eye-level/oblique views and severely under-detects small nadir top-down objects from aerial drone altitude (~20-40 px cars, <15 px pedestrians).
+- Standard COCO-pretrained `yolov8n` (`imgsz=640`, `conf=0.18`, CPU) with tuned 5-fps ByteTrack (`config/bytetrack.yaml`) reliably tracks foreground/midground vehicles at an oblique drone FOV, while still missing small distant vehicles on the upper overpass (~10-15 px) and occasional motorcycles/vehicles under tree shadow.
 - **20-frame hand-check (`frame_id` 0, 15, 30, ..., 285 at 3.0 s intervals across `clip.mp4`):**
-  - Every frame in the intersection scene contains ~30+ visible vehicles and pedestrians.
-  - `yolov8n` produced **0 detections in 10 of 20 frames** and only **1-2 detections/frame in the remaining 10 frames** (13 total detections across 20 frames; confidence `0.27-0.58`).
-  - Missed objects: ~25-35 top-down cars, vans, and crosswalk pedestrians per frame were missed.
-  - Observed errors on the 5 saved debug frames (`data/debug/`): frame 0 correctly boxed the articulated bus (`#2 bus @garage`, `conf=0.32`) though surrounding asphalt skewed its HSV crop to `black`; a static rooftop structure at the bottom-left corner repeatedly caused false-positive `car`/`truck`/`person` detections (`#1`, `#37`, `#234`, `#255`, `#399`).
-  - **Takeaway:** Offline precomputation + deterministic downstream pipeline works cleanly on CPU (`171.61 ms/frame`), while production aerial deployment would require VisDrone-fine-tuned weights or tiled inference (SAHI) — out of scope for this MVP.
+  - **18 / 20 frames** produced tracked detections (**62 total detections** across the 20 sampled frames; up to 7 simultaneous tracks per frame).
+  - **2 / 20 frames** (`frame_id` 45 and 255) returned 0 tracked detections when the foreground ramps briefly cleared while distant background vehicles remained too small for `imgsz=640`.
+  - **Takeaway:** Switching from a nadir top-down clip to an oblique aerial FOV and tuning ByteTrack `match_thresh=0.95` for 5 fps stride raised tracked detections from 183 to 967 (`305.61 ms/frame` on CPU), while production deployment for far-field targets would add VisDrone-fine-tuned weights or tiled inference (SAHI) — out of scope for this MVP.

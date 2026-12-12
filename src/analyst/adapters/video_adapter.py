@@ -49,7 +49,7 @@ class VideoAdapter:
             step = max(1, int(round(native_fps / max(self.stride_fps, 0.1))))
 
             seen_tracks: set[int] = set()
-            prev_signature: tuple[tuple[int, str, str | None, str | None], ...] | None = None
+            prev_signature: tuple[tuple[int, str, str | None], ...] | None = None
             raw_idx = 0
             proc_idx = 0
 
@@ -79,7 +79,7 @@ class VideoAdapter:
                     )
 
                 signature = tuple(
-                    sorted((d.track_id, d.cls, d.zone, d.color) for d in enriched)
+                    sorted((d.track_id, d.cls, d.zone) for d in enriched)
                 )
                 has_new_track = any(d.track_id not in seen_tracks for d in enriched)
                 has_change = prev_signature is not None and signature != prev_signature
@@ -87,7 +87,7 @@ class VideoAdapter:
                 thumb_path: str | None = None
                 if has_new_track or has_change:
                     thumb_file = self.thumbs_dir / f"frame_{proc_idx:06d}.jpg"
-                    cv2.imwrite(str(thumb_file), frame_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+                    cv2.imwrite(str(thumb_file), frame_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
                     thumb_path = thumb_file.as_posix()
 
                 seen_tracks.update(d.track_id for d in enriched)

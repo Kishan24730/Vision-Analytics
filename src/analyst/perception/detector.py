@@ -26,6 +26,9 @@ TARGET_CLASSES: Final[dict[int, ObjectClass]] = {
 }
 
 
+_DEFAULT_BYTETRACK = Path(__file__).resolve().parents[3] / "config" / "bytetrack.yaml"
+
+
 class Detector:
     """Runs YOLOv8n with ByteTrack tracking strictly on CPU."""
 
@@ -33,13 +36,15 @@ class Detector:
         self,
         model_name: str = "yolov8n.pt",
         imgsz: int = 640,
-        conf: float = 0.25,
-        tracker: str = "bytetrack.yaml",
+        conf: float = 0.18,
+        tracker: str | None = None,
     ) -> None:
         self.model_name = model_name
         self.imgsz = imgsz
         self.conf = conf
-        self.tracker = tracker
+        self.tracker = tracker or (
+            str(_DEFAULT_BYTETRACK) if _DEFAULT_BYTETRACK.exists() else "bytetrack.yaml"
+        )
         self._model = YOLO(model_name)
 
     def track_frame(self, frame_bgr: np.ndarray, frame_id: int) -> list[Detection]:

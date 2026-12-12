@@ -26,9 +26,9 @@ def classify_hsv_pixel(h: int, s: int, v: int) -> str:
     """Map an OpenCV HSV pixel (H:0-179, S:0-255, V:0-255) to a color bucket."""
     if v < 45:
         return "black"
-    if s < 40 and v >= 200:
+    if s < 65 and v >= 185:
         return "white"
-    if s < 55:
+    if s < 65:
         return "gray"
     if h <= 8 or h >= 165:
         return "red"
