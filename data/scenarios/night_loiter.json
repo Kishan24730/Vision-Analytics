@@ -1,0 +1,45 @@
+{
+  "start_time": "2026-12-12T23:58:00",
+  "frames": [
+    {
+      "t": 0,
+      "zone": "main gate",
+      "objects": [
+        {"cls": "truck", "color": "blue", "track": 1}
+      ]
+    },
+    {
+      "t": 120,
+      "zone": "main gate",
+      "objects": []
+    },
+    {
+      "t": 180,
+      "zone": "main gate",
+      "objects": [
+        {"cls": "person", "track": 2}
+      ]
+    },
+    {
+      "t": 195,
+      "zone": "main gate",
+      "objects": [
+        {"cls": "person", "track": 2}
+      ]
+    },
+    {
+      "t": 215,
+      "zone": "main gate",
+      "objects": [
+        {"cls": "person", "track": 2}
+      ]
+    },
+    {
+      "t": 225,
+      "zone": "main gate",
+      "objects": [
+        {"cls": "person", "track": 2}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+start_time: "2026-12-12T23:58:00"
+video: "data/video/clip.mp4"
+stride_fps: 5
+zones_config: "config/zones.yaml"
+thumbs_dir: "data/thumbs"

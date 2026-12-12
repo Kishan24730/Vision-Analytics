@@ -1,0 +1,32 @@
+{
+  "start_time": "2026-12-12T12:00:00",
+  "frames": [
+    {
+      "t": 0,
+      "zone": "garage",
+      "objects": [
+        {"cls": "truck", "color": "blue", "track": 1}
+      ]
+    },
+    {
+      "t": 10,
+      "zone": "main gate",
+      "objects": [
+        {"cls": "truck", "color": "blue", "track": 1}
+      ]
+    },
+    {
+      "t": 25,
+      "zone": "perimeter",
+      "objects": []
+    },
+    {
+      "t": 45,
+      "zone": "main gate",
+      "objects": [
+        {"cls": "truck", "color": "blue", "track": 1},
+        {"cls": "car", "color": "red", "track": 2}
+      ]
+    }
+  ]
+}
