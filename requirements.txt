@@ -1,0 +1,2 @@
+# Lightweight serving dependencies for Streamlit Community Cloud / HF Spaces (NO torch/ultralytics)
+-r requirements-app.txt
