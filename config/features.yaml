@@ -1,0 +1,9 @@
+# Feature flags for post-MVP additions (flag off = exact baseline MVP behaviour)
+features:
+  battery_hud: true
+  alert_evidence: true
+  zone_map: true
+  evaluation_tab: true
+  vehicle_familiarity: true
+  vlm_captions: true
+  llm_severity: true
