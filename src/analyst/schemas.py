@@ -112,3 +112,6 @@ class Alert(BaseModel):
     evidence_frame_ids: list[int] = Field(default_factory=list)
     rule_trace: str | None = None
     why_it_matters: str | None = None
+    rule_severity: AlertSeverity | None = None
+    llm_severity: AlertSeverity | None = None
+    llm_recommendation: str | None = None

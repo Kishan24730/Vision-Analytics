@@ -36,3 +36,6 @@ Transparent log of what the AI coding agent (Antigravity) generated vs. what Kis
 - **Feature 6 (Keyframe VLM Captions):**
   - **Agent wrote:** `src/analyst/vlm.py` (keyframe-only selector + OpenAI/Gemini vision API caller with no-key template fallback), `frames.description_vlm` column + FTS5 indexing in `src/analyst/store.py` & `schemas.py`, `pipeline.py` gating, Frames-tab badge in `app/streamlit_app.py`, and `tests/test_feature6_vlm.py` (`61 passed`).
   - **Kishan's direction:** Scoped API calls strictly to keyframes (`appeared`, alerts, periodic interval) with DB caching so deployment never calls the VLM.
+- **Feature 7 (LLM Severity + Recommendation):**
+  - **Agent wrote:** `src/analyst/severity_llm.py` (re-scores severity and writes tailored recommendation from alert + track history with `LLMUnavailable` -> `rule_severity` fallback), `rule_severity`/`llm_severity`/`llm_recommendation` SQLite columns & dual severity pills in `app/streamlit_app.py`, `pipeline.py` gating, and `tests/test_feature7_llm_severity.py` (`63 passed`).
+  - **Kishan's direction:** Stored and rendered both deterministic `rule_severity` and `llm_severity` side by side with clean offline fallback.

@@ -13,6 +13,7 @@ from analyst.familiarity import VehicleFamiliarityMonitor
 from analyst.features import FeatureFlags, load_features
 from analyst.rules import RuleEngine
 from analyst.schemas import Alert, Detection, Event, Frame
+from analyst.severity_llm import rescore_alerts_with_llm
 from analyst.store import AnalystStore
 from analyst.vlm import enrich_keyframes_vlm
 
@@ -86,6 +87,9 @@ def run(
         all_alerts = store.alerts()
     if flags.vlm_captions:
         enrich_keyframes_vlm(store, root_dir=Path(__file__).resolve().parents[2])
+    if flags.llm_severity:
+        rescore_alerts_with_llm(store)
+        all_alerts = store.alerts()
     return {
         "frames_processed": frames_processed,
         "events": all_events,

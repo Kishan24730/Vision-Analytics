@@ -79,7 +79,10 @@ class AnalystStore:
                     recommendation TEXT NOT NULL,
                     evidence_frame_ids_json TEXT,
                     rule_trace TEXT,
-                    why_it_matters TEXT
+                    why_it_matters TEXT,
+                    rule_severity TEXT,
+                    llm_severity TEXT,
+                    llm_recommendation TEXT
                 );
 
                 CREATE TABLE IF NOT EXISTS tracks (
@@ -143,6 +146,12 @@ class AnalystStore:
                 conn.execute("ALTER TABLE alerts ADD COLUMN rule_trace TEXT")
             if "why_it_matters" not in alert_cols:
                 conn.execute("ALTER TABLE alerts ADD COLUMN why_it_matters TEXT")
+            if "rule_severity" not in alert_cols:
+                conn.execute("ALTER TABLE alerts ADD COLUMN rule_severity TEXT")
+            if "llm_severity" not in alert_cols:
+                conn.execute("ALTER TABLE alerts ADD COLUMN llm_severity TEXT")
+            if "llm_recommendation" not in alert_cols:
+                conn.execute("ALTER TABLE alerts ADD COLUMN llm_recommendation TEXT")
 
     def clear(self) -> None:
         """Delete all rows across tables for clean idempotent rebuilds."""
@@ -238,8 +247,8 @@ class AnalystStore:
                 """
                 INSERT OR REPLACE INTO alerts
                 (alert_id, ts, rule_id, severity, zone, track_id, message, frame_ids_json, recommendation,
-                 evidence_frame_ids_json, rule_trace, why_it_matters)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 evidence_frame_ids_json, rule_trace, why_it_matters, rule_severity, llm_severity, llm_recommendation)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -255,6 +264,9 @@ class AnalystStore:
                         json.dumps(a.evidence_frame_ids) if a.evidence_frame_ids else None,
                         a.rule_trace,
                         a.why_it_matters,
+                        a.rule_severity,
+                        a.llm_severity,
+                        a.llm_recommendation,
                     )
                     for a in alerts
                 ],
@@ -334,6 +346,24 @@ class AnalystStore:
                 (frame_id, str(row["description"]), caption),
             )
 
+    def update_alert_llm_scoring(
+        self,
+        alert_id: str,
+        rule_severity: str,
+        llm_severity: str,
+        llm_recommendation: str,
+    ) -> None:
+        """Persist rule vs LLM severity scoring and tailored recommendation for an alert."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE alerts
+                SET rule_severity = ?, llm_severity = ?, llm_recommendation = ?
+                WHERE alert_id = ?
+                """,
+                (rule_severity, llm_severity, llm_recommendation, alert_id),
+            )
+
     def set_metadata(self, key: str, value: str) -> None:
         """Store a key-value metadata string (e.g., cached summary)."""
         with self._connect() as conn:
@@ -409,6 +439,9 @@ class AnalystStore:
             evidence_frame_ids=[int(fid) for fid in ev_ids],
             rule_trace=row["rule_trace"] if "rule_trace" in keys else None,
             why_it_matters=row["why_it_matters"] if "why_it_matters" in keys else None,
+            rule_severity=row["rule_severity"] if "rule_severity" in keys else None,
+            llm_severity=row["llm_severity"] if "llm_severity" in keys else None,
+            llm_recommendation=row["llm_recommendation"] if "llm_recommendation" in keys else None,
         )
 
     def frames_between(self, t_start: datetime, t_end: datetime) -> list[Frame]:

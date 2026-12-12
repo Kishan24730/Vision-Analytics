@@ -532,6 +532,18 @@ def main() -> None:
             frame_idx_map = {f["frame_id"]: i for i, f in enumerate(frames)}
             for a in filtered_alerts:
                 col = SEVERITY_COLORS.get(a.severity, "#38BDF8")
+                llm_sev_pill = ""
+                if flags.llm_severity and (a.rule_severity or a.llm_severity):
+                    r_sev = a.rule_severity or a.severity
+                    l_sev = a.llm_severity or r_sev
+                    l_col = SEVERITY_COLORS.get(l_sev, "#38BDF8")
+                    llm_sev_pill = (
+                        f'<span class="pill" style="background:{l_col}22;color:{l_col};border:1px dashed {l_col};">'
+                        f'LLM: {l_sev} (Rule: {r_sev})</span>'
+                    )
+                rec_line = a.recommendation
+                if flags.llm_severity and a.llm_recommendation and a.llm_recommendation != a.recommendation:
+                    rec_line = f"{a.llm_recommendation} (Rule default: {a.recommendation})"
                 trace_html = ""
                 if flags.alert_evidence and a.rule_trace:
                     trace_html += (
@@ -548,12 +560,13 @@ def main() -> None:
                     <div class="alert-card" style="border-left-color:{col};">
                         <div>
                             <span class="pill" style="background:{col}22;color:{col};border:1px solid {col};">{a.severity}</span>
+                            {llm_sev_pill}
                             <span class="pill" style="background:#1E293B;color:#CBD5E1;">{a.rule_id}</span>
                             <span class="pill" style="background:#1E293B;color:#38BDF8;">@{a.zone}</span>
                             <span style="color:#94A3B8;font-size:0.82rem;">{a.ts.strftime('%Y-%m-%d %H:%M:%S')}</span>
                         </div>
                         <div style="font-size:1.0rem;font-weight:600;color:#F8FAFC;margin-top:0.45rem;">{a.message}</div>
-                        <div style="font-size:0.86rem;color:#CBD5E1;margin-top:0.3rem;">💡 <strong>Recommendation:</strong> {a.recommendation}</div>
+                        <div style="font-size:0.86rem;color:#CBD5E1;margin-top:0.3rem;">💡 <strong>Recommendation:</strong> {rec_line}</div>
                         {trace_html}
                     </div>
                     """,
