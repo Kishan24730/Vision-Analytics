@@ -486,10 +486,14 @@ class AnalystStore:
         cls: str,
         color: str | None = None,
         zone: str | None = None,
+        *,
+        include_familiarity: bool = False,
     ) -> list[Event]:
         """Return events filtered by object class, optional color, and optional zone."""
         sql = "SELECT * FROM events WHERE cls = ?"
         params: list[object] = [cls]
+        if not include_familiarity:
+            sql += " AND type NOT IN ('new_vehicle', 'known_vehicle')"
         if color is not None:
             sql += " AND color = ?"
             params.append(color)
