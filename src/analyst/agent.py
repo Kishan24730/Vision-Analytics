@@ -111,7 +111,7 @@ def build_summary_fallback(store: AnalystStore) -> str:
         return f"Over {dur:.0f} s of patrol, no objects or security alerts were recorded."
 
     obj_parts = [
-        f"{cnt} {cls_name if cnt == 1 else ('people' if cls_name == 'person' else cls_name + 's')}"
+        f"{cnt} {cls_name if cnt == 1 else ('people' if cls_name == 'person' else ('buses' if cls_name == 'bus' else cls_name + 's'))}"
         for cls_name, cnt in cls_counts.items()
     ]
     obj_str = ", ".join(obj_parts) if obj_parts else "0 objects"

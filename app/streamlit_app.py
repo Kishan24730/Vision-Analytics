@@ -1,0 +1,553 @@
+"""Interactive Drone Security Analyst Dashboard (SQLite-only, zero torch/ultralytics)."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+import yaml
+from PIL import Image, ImageDraw
+
+from analyst.agent import answer_question, summarize_video
+from analyst.perception.zones import ZoneConfig, is_zone_restricted, load_zones
+from analyst.store import AnalystStore
+
+ROOT_DIR = Path(__file__).resolve().parents[1]
+ZONES_PATH = ROOT_DIR / "config" / "zones.yaml"
+
+SCENARIOS: dict[str, Path] = {
+    "Real Night Patrol (Cork Terminal)": ROOT_DIR / "data" / "analyst.db",
+    "Night Loiter (Text Sim)": ROOT_DIR / "data" / "scenarios" / "night_loiter.db",
+    "Repeat Truck (Text Sim)": ROOT_DIR / "data" / "scenarios" / "repeat_truck.db",
+    "Daytime Normal (Text Sim)": ROOT_DIR / "data" / "scenarios" / "daytime_normal.db",
+}
+
+SUGGESTED_QUESTIONS: tuple[str, ...] = (
+    "What objects were in the video?",
+    "Show all truck events",
+    "Any alerts after midnight?",
+    "When did the truck come back?",
+)
+
+SEVERITY_COLORS: dict[str, str] = {
+    "HIGH": "#EF4444",
+    "MEDIUM": "#F59E0B",
+    "LOW": "#38BDF8",
+}
+
+st.set_page_config(
+    page_title="Drone Security Analyst",
+    page_icon="🛸",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+CUSTOM_CSS = """
+<style>
+.stApp {
+    background: radial-gradient(circle at top right, #111C33 0%, #090E1A 55%);
+}
+.hero-card {
+    background: linear-gradient(135deg, rgba(17, 24, 39, 0.96), rgba(15, 23, 42, 0.92));
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    border-radius: 14px;
+    padding: 1.15rem 1.4rem;
+    margin-bottom: 1rem;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+}
+.hero-badge {
+    display: inline-block;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #38BDF8;
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    padding: 0.2rem 0.6rem;
+    border-radius: 999px;
+    margin-bottom: 0.5rem;
+}
+.hero-summary {
+    font-size: 1.05rem;
+    color: #E2E8F0;
+    line-height: 1.5;
+    margin: 0.25rem 0 0 0;
+}
+.kpi-card {
+    background: #111827;
+    border: 1px solid #1F2937;
+    border-top: 3px solid #38BDF8;
+    border-radius: 12px;
+    padding: 0.9rem 1.1rem;
+    margin-bottom: 0.6rem;
+}
+.kpi-label {
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #94A3B8;
+    margin-bottom: 0.25rem;
+}
+.kpi-value {
+    font-size: 1.7rem;
+    font-weight: 700;
+    color: #F8FAFC;
+    line-height: 1.15;
+}
+.kpi-sub {
+    font-size: 0.78rem;
+    color: #94A3B8;
+    margin-top: 0.25rem;
+}
+.alert-card {
+    background: #111827;
+    border: 1px solid #1F2937;
+    border-left: 4px solid #EF4444;
+    border-radius: 10px;
+    padding: 0.85rem 1.1rem;
+    margin-bottom: 0.65rem;
+}
+.pill {
+    display: inline-block;
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 0.15rem 0.55rem;
+    border-radius: 999px;
+    margin-right: 0.4rem;
+}
+.event-row {
+    background: #0F172A;
+    border: 1px solid #1E293B;
+    border-radius: 9px;
+    padding: 0.6rem 0.9rem;
+    margin-bottom: 0.45rem;
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+}
+.swatch {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    border: 1px solid rgba(255, 255, 255, 0.5);
+    vertical-align: middle;
+}
+</style>
+"""
+
+
+def _load_zones_safe() -> list[ZoneConfig]:
+    if ZONES_PATH.exists():
+        return load_zones(ZONES_PATH)
+    return []
+
+
+def _get_all_frames(db_path: Path) -> list[dict[str, object]]:
+    with sqlite3.connect(str(db_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute("SELECT * FROM frames ORDER BY frame_id ASC").fetchall()
+    out: list[dict[str, object]] = []
+    for r in rows:
+        out.append(
+            {
+                "frame_id": int(r["frame_id"]),
+                "ts": datetime.fromisoformat(str(r["ts"])),
+                "t_sec": float(r["t_sec"]),
+                "telemetry": json.loads(str(r["telemetry_json"])),
+                "source": str(r["source"]),
+                "thumb_path": r["thumb_path"],
+                "description": str(r["description"]),
+            }
+        )
+    return out
+
+
+def _get_frame_detections(db_path: Path, frame_id: int) -> list[dict[str, object]]:
+    with sqlite3.connect(str(db_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        cols = {c["name"] for c in conn.execute("PRAGMA table_info(detections)").fetchall()}
+        rows = conn.execute(
+            "SELECT * FROM detections WHERE frame_id = ? ORDER BY track_id ASC",
+            (frame_id,),
+        ).fetchall()
+    dets: list[dict[str, object]] = []
+    for r in rows:
+        rgb_raw = r["rgb_json"] if "rgb_json" in cols else None
+        dets.append(
+            {
+                "track_id": int(r["track_id"]),
+                "cls": str(r["cls"]),
+                "conf": float(r["conf"]),
+                "bbox": json.loads(str(r["bbox_json"])),
+                "zone": r["zone"],
+                "color": r["color"],
+                "rgb": json.loads(str(rgb_raw)) if rgb_raw else None,
+            }
+        )
+    return dets
+
+
+def _get_all_events(db_path: Path) -> list[dict[str, object]]:
+    with sqlite3.connect(str(db_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute("SELECT * FROM events ORDER BY ts ASC, event_id ASC").fetchall()
+    return [dict(r) for r in rows]
+
+
+def _render_frame_overlay(
+    frame_info: dict[str, object],
+    detections: list[dict[str, object]],
+    zones: list[ZoneConfig],
+    nearest_thumb: Path | None,
+    show_zones: bool = True,
+    show_boxes: bool = True,
+) -> Image.Image:
+    """Render frame thumbnail (or synthetic schematic for text-sim) with zone & bbox overlays."""
+    if nearest_thumb is not None and nearest_thumb.exists():
+        img = Image.open(nearest_thumb).convert("RGB")
+    else:
+        img = Image.new("RGB", (960, 540), (15, 23, 42))
+
+    w, h = img.size
+    draw = ImageDraw.Draw(img)
+    ts: datetime = frame_info["ts"]  # type: ignore[assignment]
+
+    if show_zones:
+        for z in zones:
+            pts = [(int(px * w), int(py * h)) for px, py in z.polygon]
+            restricted_now = is_zone_restricted(z.name, ts, zones)
+            col = (255, 140, 40) if restricted_now else (56, 189, 248)
+            if len(pts) >= 3:
+                draw.line([*pts, pts[0]], fill=col, width=2)
+                lbl = f"{z.name.upper()} [RESTRICTED]" if restricted_now else z.name.upper()
+                lx, ly = pts[0][0] + 6, pts[0][1] + 6
+                draw.rectangle([lx - 2, ly - 2, lx + len(lbl) * 6 + 6, ly + 14], fill=(15, 23, 42))
+                draw.text((lx + 2, ly), lbl, fill=col)
+
+    if show_boxes:
+        is_norm = all(0.0 <= v <= 1.0 for d in detections for v in d["bbox"])  # type: ignore[attr-defined]
+        for d in detections:
+            x1, y1, x2, y2 = d["bbox"]  # type: ignore[misc]
+            if is_norm:
+                x1, y1, x2, y2 = x1 * w, y1 * h, x2 * w, y2 * h
+            restricted_now = is_zone_restricted(d["zone"], ts, zones)  # type: ignore[arg-type]
+            box_col = (239, 68, 68) if restricted_now else (34, 197, 94)
+            draw.rectangle([x1, y1, x2, y2], outline=box_col, width=3)
+            lbl = f"#{d['track_id']} {d['color'] or ''} {d['cls']}".strip()
+            if d["rgb"]:
+                r, g, b = d["rgb"]  # type: ignore[misc]
+                lbl += f" ({r},{g},{b})"
+            lbl += f" @{d['zone']}"
+            if restricted_now:
+                lbl += " [RESTRICTED]"
+            ty = max(4, int(y1) - 18)
+            draw.rectangle([int(x1), ty, int(x1) + len(lbl) * 6 + 10, ty + 16], fill=(15, 23, 42))
+            draw.text((int(x1) + 4, ty + 2), lbl, fill=box_col)
+
+    return img
+
+
+def _find_nearest_thumb(frames: list[dict[str, object]], target_idx: int) -> Path | None:
+    for i in range(target_idx, -1, -1):
+        tp = frames[i].get("thumb_path")
+        if tp:
+            p = ROOT_DIR / str(tp)
+            if p.exists():
+                return p
+    return None
+
+
+def main() -> None:
+    st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
+
+    available = {name: p for name, p in SCENARIOS.items() if p.exists()}
+    if not available:
+        st.error("No SQLite index found. Run `python run.py build --source video` first.")
+        return
+
+    with st.sidebar:
+        st.markdown("## 🛸 Drone Security Analyst")
+        st.caption("CPU-only offline perception + deterministic SQLite index")
+        selected_name = st.selectbox("Active Scenario", list(available.keys()), index=0)
+        db_path = available[selected_name]
+        st.divider()
+
+        llm_ready = bool(os.getenv("OPENAI_API_KEY") or os.getenv("LLM_API_KEY") or os.getenv("GEMINI_API_KEY"))
+        st.markdown(
+            f"**Reasoning Engine:** {'🟢 LLM API Connected' if llm_ready else '🔵 Deterministic Fallback (No Key)'}"
+        )
+
+    store = AnalystStore(db_path)
+    stats = store.summary_stats()
+    zones = _load_zones_safe()
+    frames = _get_all_frames(db_path)
+    summary_text = summarize_video(store, use_llm=True)
+
+    with st.sidebar:
+        st.markdown(f"**Patrol Duration:** `{stats['duration_sec']} s`")
+        st.markdown("**Tracked Classes:**")
+        cls_counts: dict[str, int] = stats["counts_per_class"]  # type: ignore[assignment]
+        if cls_counts:
+            for k, v in cls_counts.items():
+                st.markdown(f"- `{k}`: **{v}**")
+        else:
+            st.caption("No objects tracked.")
+        st.markdown("**Zone Activity (Detections):**")
+        z_counts: dict[str, int] = stats["counts_per_zone"]  # type: ignore[assignment]
+        for z in zones:
+            cnt = z_counts.get(z.name, 0)
+            tag = "🔒" if z.restricted else "🟢"
+            st.markdown(f"- {tag} `{z.name}`: **{cnt}**")
+
+    # Hero Summary Banner
+    st.markdown(
+        f"""
+        <div class="hero-card">
+            <div class="hero-badge">Patrol Intelligence Summary · {selected_name}</div>
+            <p class="hero-summary">{summary_text}</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # KPI Row
+    sev_counts: dict[str, int] = stats["alert_counts_by_severity"]  # type: ignore[assignment]
+    k1, k2, k3, k4 = st.columns(4)
+    with k1:
+        st.markdown(
+            f"""<div class="kpi-card" style="border-top-color:#38BDF8;">
+            <div class="kpi-label">Indexed Frames</div>
+            <div class="kpi-value">{stats['total_frames']}</div>
+            <div class="kpi-sub">Duration: {stats['duration_sec']} s</div></div>""",
+            unsafe_allow_html=True,
+        )
+    with k2:
+        st.markdown(
+            f"""<div class="kpi-card" style="border-top-color:#22C55E;">
+            <div class="kpi-label">Tracked Objects</div>
+            <div class="kpi-value">{stats['total_tracks']}</div>
+            <div class="kpi-sub">{len(cls_counts)} active classes</div></div>""",
+            unsafe_allow_html=True,
+        )
+    with k3:
+        st.markdown(
+            f"""<div class="kpi-card" style="border-top-color:#A855F7;">
+            <div class="kpi-label">Events Logged</div>
+            <div class="kpi-value">{stats['total_events']}</div>
+            <div class="kpi-sub">Appeared, zone, dwell, repeat</div></div>""",
+            unsafe_allow_html=True,
+        )
+    with k4:
+        st.markdown(
+            f"""<div class="kpi-card" style="border-top-color:#EF4444;">
+            <div class="kpi-label">Alerts (H / M / L)</div>
+            <div class="kpi-value">{stats['total_alerts']}</div>
+            <div class="kpi-sub">🔴 {sev_counts['HIGH']} HIGH · 🟠 {sev_counts['MEDIUM']} MED · 🔵 {sev_counts['LOW']} LOW</div></div>""",
+            unsafe_allow_html=True,
+        )
+
+    tab_alerts, tab_events, tab_frames, tab_ask = st.tabs(
+        ["🚨 Alerts", "📜 Event Log", "🎞️ Frames & Telemetry", "💬 Ask Analyst"]
+    )
+
+    # --- TAB 1: ALERTS ---
+    with tab_alerts:
+        all_alerts = store.alerts()
+        if not all_alerts:
+            st.success("Zero security or telemetry alerts raised in this scenario.")
+        else:
+            c_sev, c_zone = st.columns([1, 1])
+            with c_sev:
+                sev_filter = st.radio(
+                    "Filter Severity",
+                    ["ALL", "HIGH", "MEDIUM", "LOW"],
+                    horizontal=True,
+                )
+            with c_zone:
+                zone_opts = ["ALL", *sorted({a.zone for a in all_alerts})]
+                zone_filter = st.selectbox("Filter Zone", zone_opts)
+
+            filtered_alerts = [
+                a
+                for a in all_alerts
+                if (sev_filter == "ALL" or a.severity == sev_filter)
+                and (zone_filter == "ALL" or a.zone == zone_filter)
+            ]
+            st.caption(f"Showing {len(filtered_alerts)} of {len(all_alerts)} alerts")
+
+            frame_idx_map = {f["frame_id"]: i for i, f in enumerate(frames)}
+            for a in filtered_alerts:
+                col = SEVERITY_COLORS.get(a.severity, "#38BDF8")
+                st.markdown(
+                    f"""
+                    <div class="alert-card" style="border-left-color:{col};">
+                        <div>
+                            <span class="pill" style="background:{col}22;color:{col};border:1px solid {col};">{a.severity}</span>
+                            <span class="pill" style="background:#1E293B;color:#CBD5E1;">{a.rule_id}</span>
+                            <span class="pill" style="background:#1E293B;color:#38BDF8;">@{a.zone}</span>
+                            <span style="color:#94A3B8;font-size:0.82rem;">{a.ts.strftime('%Y-%m-%d %H:%M:%S')}</span>
+                        </div>
+                        <div style="font-size:1.0rem;font-weight:600;color:#F8FAFC;margin-top:0.45rem;">{a.message}</div>
+                        <div style="font-size:0.86rem;color:#CBD5E1;margin-top:0.3rem;">💡 <strong>Recommendation:</strong> {a.recommendation}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                if a.frame_ids and a.frame_ids[0] in frame_idx_map:
+                    fid = a.frame_ids[0]
+                    fpos = frame_idx_map[fid]
+                    thumb = _find_nearest_thumb(frames, fpos)
+                    if thumb is not None:
+                        with st.expander(f"Inspect Frame #{fid} ({a.rule_id})"):
+                            dets = _get_frame_detections(db_path, fid)
+                            overlay = _render_frame_overlay(frames[fpos], dets, zones, thumb)
+                            st.image(overlay, use_container_width=True)
+
+    # --- TAB 2: EVENT LOG ---
+    with tab_events:
+        all_events = _get_all_events(db_path)
+        if not all_events:
+            st.info("No events recorded in this scenario.")
+        else:
+            f1, f2, f3, f4 = st.columns(4)
+            with f1:
+                cls_opts = ["ALL", *sorted({str(e["cls"]) for e in all_events})]
+                f_cls = st.selectbox("Object Class", cls_opts)
+            with f2:
+                col_opts = ["ALL", *sorted({str(e["color"]) for e in all_events if e["color"]})]
+                f_col = st.selectbox("Color", col_opts)
+            with f3:
+                z_opts = ["ALL", *sorted({str(e["zone"]) for e in all_events})]
+                f_zone = st.selectbox("Zone", z_opts)
+            with f4:
+                f_kw = st.text_input("Search Log Text", placeholder="e.g. truck, RGB, dock")
+
+            filtered_evts = [
+                e
+                for e in all_events
+                if (f_cls == "ALL" or e["cls"] == f_cls)
+                and (f_col == "ALL" or e["color"] == f_col)
+                and (f_zone == "ALL" or e["zone"] == f_zone)
+                and (not f_kw.strip() or f_kw.lower() in str(e["message"]).lower())
+            ]
+            st.caption(f"Showing {len(filtered_evts)} of {len(all_events)} events")
+
+            for e in filtered_evts[:60]:
+                st.markdown(
+                    f"""
+                    <div class="event-row">
+                        <span class="pill" style="background:#1E293B;color:#38BDF8;">{str(e['type']).upper()}</span>
+                        <span style="color:#94A3B8;font-size:0.8rem;min-width:70px;">#{e['track_id']} {e['cls']}</span>
+                        <span style="color:#F1F5F9;font-size:0.92rem;flex:1;">{e['message']}</span>
+                        <span class="pill" style="background:#1E293B;color:#CBD5E1;">@{e['zone']}</span>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+            with st.expander("Formatted Event Table"):
+                df = pd.DataFrame(filtered_evts)[["ts", "track_id", "cls", "color", "type", "zone", "message"]]
+                st.dataframe(df, use_container_width=True, hide_index=True)
+
+    # --- TAB 3: FRAMES & TELEMETRY ---
+    with tab_frames:
+        if not frames:
+            st.info("No frames available.")
+        else:
+            ctrl1, ctrl2, ctrl3 = st.columns([3, 1, 1])
+            with ctrl2:
+                show_zones = st.toggle("Zone Polygons", value=True)
+            with ctrl3:
+                show_boxes = st.toggle("Bounding Boxes", value=True)
+            with ctrl1:
+                pos = st.slider(
+                    "Timeline Frame",
+                    min_value=0,
+                    max_value=max(0, len(frames) - 1),
+                    value=0,
+                    format="Frame %d",
+                )
+
+            cur_frame = frames[pos]
+            fid = int(cur_frame["frame_id"])  # type: ignore[arg-type]
+            dets = _get_frame_detections(db_path, fid)
+            thumb = _find_nearest_thumb(frames, pos)
+
+            left_col, right_col = st.columns([3, 2])
+            with left_col:
+                rendered = _render_frame_overlay(cur_frame, dets, zones, thumb, show_zones=show_zones, show_boxes=show_boxes)
+                st.image(rendered, use_container_width=True)
+                st.caption(f"**Scene Description:** {cur_frame['description']}")
+
+            with right_col:
+                tel: dict[str, object] = cur_frame["telemetry"]  # type: ignore[assignment]
+                st.markdown("### 🛰️ Drone Telemetry")
+                t1, t2 = st.columns(2)
+                t1.metric("Simulated Clock", cur_frame["ts"].strftime("%H:%M:%S"))  # type: ignore[union-attr]
+                t2.metric("Patrol Zone", str(tel.get("zone") or "perimeter"))
+                t3, t4 = st.columns(2)
+                t3.metric("Altitude", f"{tel['alt_m']} m")
+                t4.metric("Speed", f"{tel['speed_mps']} m/s")
+                batt = float(tel["battery_pct"])  # type: ignore[arg-type]
+                st.progress(min(100, max(0, int(round(batt)))), text=f"Battery: {batt:.1f}%")
+
+                st.markdown("### 🎯 Detections in Frame")
+                if not dets:
+                    st.caption("No tracked objects in this frame.")
+                else:
+                    for d in dets:
+                        rgb_html = ""
+                        if d["rgb"]:
+                            r, g, b = d["rgb"]  # type: ignore[misc]
+                            rgb_html = f'<span class="swatch" style="background:rgb({r},{g},{b});"></span> `RGB({r},{g},{b})` '
+                        restricted_now = is_zone_restricted(d["zone"], cur_frame["ts"], zones)  # type: ignore[arg-type]
+                        badge = "🔴 RESTRICTED" if restricted_now else "🟢 OPEN"
+                        st.markdown(
+                            f"- **#{d['track_id']} {d['color'] or ''} {d['cls']}** ({d['conf']:.2f}) · {rgb_html}@{d['zone']} · {badge}",
+                            unsafe_allow_html=True,
+                        )
+
+    # --- TAB 4: ASK ANALYST ---
+    with tab_ask:
+        st.markdown("### 💬 Grounded Patrol Q&A")
+        st.caption("Answers strictly from SQLite index tools (`get_alerts`, `query_events`, `list_objects`, `track_history`, `search_frames`).")
+
+        btn_cols = st.columns(4)
+        clicked_q: str | None = None
+        for idx, q_text in enumerate(SUGGESTED_QUESTIONS):
+            if btn_cols[idx].button(q_text, use_container_width=True):
+                clicked_q = q_text
+
+        chat_key = f"chat_history_{selected_name}"
+        if chat_key not in st.session_state:
+            st.session_state[chat_key] = []
+
+        user_q = st.chat_input("Ask about objects, alerts, timestamps, or zones...")
+        active_q = clicked_q or user_q
+
+        if active_q:
+            res = answer_question(active_q, store, use_llm=True)
+            st.session_state[chat_key].append(
+                {"question": active_q, "answer": res["answer"], "tool": res["tool_used"], "data": res["data"]}
+            )
+
+        for item in st.session_state[chat_key]:
+            with st.chat_message("user"):
+                st.write(item["question"])
+            with st.chat_message("assistant"):
+                st.write(item["answer"])
+                st.caption(f"Tool used: `{item['tool']}`")
+                if item["data"]:
+                    with st.expander("View Grounded Tool Evidence"):
+                        st.json(item["data"][:10] if isinstance(item["data"], list) else item["data"])
+
+
+if __name__ == "__main__":
+    main()

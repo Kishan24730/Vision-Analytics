@@ -1,0 +1,18 @@
+# AI Usage Log
+
+Transparent log of what the AI coding agent (Antigravity) generated vs. what Kishan directed, reviewed, and changed.
+
+## Phase 1: Foundation, Ingest, Perception
+- **Agent generated:** Repo scaffolding (`drone_analyst/`), `PROJECT_RULES.md`, stdlib bootstrap runner (`run.py`), Pydantic v2 schemas (`schemas.py`), `TelemetrySimulator` (`sim/telemetry.py`), `TextAdapter`, `VideoAdapter`, `Detector` (`yolov8n.pt` + ByteTrack), `zones.py`, `color.py`, `dump_video.py`, and Phase 1 unit tests (`test_schemas.py`, `test_text_adapter.py`, `test_zones.py`, `test_color.py`).
+- **Kishan's direction & iterations:**
+  - Specified `drone_analyst/` directory, small incremental git commits, and automatic dependency/venv bootstrap (`run.py`).
+  - Requested switching from an initial nadir top-down clip (which severely under-detected objects) to an oblique clip, and then to a night-time port/dock/parking drone clip (*Cork Container Terminal*, CC BY 3.0) matching the `dock`/`main gate`/`garage`/`perimeter` security scenario.
+  - Directed tuning ByteTrack (`config/bytetrack.yaml`) for 5-fps stride so moving vehicles retain tracking IDs, adding RGB extraction + `"passed"` log sentences, and rendering **red** bounding boxes in restricted zones.
+
+## Phase 2: Events, Rules, SQLite Index
+- **Agent generated:** 14 Phase 2 tests written first (`tests/test_phase2.py`), `config/rules.yaml`, `events.py` (`EventTracker`), `rules.py` (`RuleEngine` with cooldown deduplication), `store.py` (SQLite + FTS5 + indexes), `pipeline.py`, `scripts/build_index.py`, and built SQLite DBs (`data/analyst.db`, `data/scenarios/*.db`).
+- **Kishan's direction & iterations:** Requested a combined Phase 1 + Phase 2 annotated walkthrough video (`data/debug/phase1_2_walkthrough.mp4`) and verified zone/box visuals on the rendered frames.
+
+## Phase 3: Agent, Dashboard, Docs, Verification
+- **Agent generated:** `llm.py`, `agent.py` (tool wrappers + deterministic keyword-router fallback + cached 1-sentence summary), `test_agent_fallback.py`, `test_summary_fallback.py`, `app/streamlit_app.py` (dark tactical command-center UI with scenario switcher, KPI cards, alert frame overlays, RGB event log, frame/telemetry inspector, and Ask Analyst chat), `.streamlit/config.toml`, and `docs/*.md`.
+- **Kishan's direction & iterations:** Directed making the dashboard interactive, modern, and visually engaging while keeping `requirements-app.txt` free of heavy ML dependencies.
