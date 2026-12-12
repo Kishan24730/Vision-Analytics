@@ -1,8 +1,10 @@
+from datetime import datetime
 from pathlib import Path
 
 from analyst.perception.zones import (
     assign_zone,
     bbox_bottom_center,
+    is_zone_restricted,
     load_zones,
     point_in_polygon,
 )
@@ -37,3 +39,10 @@ def test_assign_zone_and_fallback_perimeter() -> None:
     assert assign_zone([0.65, 0.60, 0.75, 0.80], zones) == "garage"
     # Outside all defined zones -> perimeter fallback
     assert assign_zone([0.0, 0.0, 0.02, 0.02], zones) == "perimeter"
+
+
+def test_is_zone_restricted_respects_hours() -> None:
+    zones = load_zones(Path("config/zones.yaml"))
+    assert is_zone_restricted("garage", datetime(2026, 12, 12, 23, 30), zones) is True
+    assert is_zone_restricted("garage", datetime(2026, 12, 12, 12, 0), zones) is False
+    assert is_zone_restricted("main gate", datetime(2026, 12, 12, 23, 30), zones) is False

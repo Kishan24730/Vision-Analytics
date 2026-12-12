@@ -10,7 +10,7 @@ import yaml
 
 from analyst.events import TrackState
 from analyst.perception.color import VEHICLE_CLASSES
-from analyst.perception.zones import ZoneConfig, load_zones
+from analyst.perception.zones import ZoneConfig, in_hour_window, is_zone_restricted, load_zones
 from analyst.schemas import Alert, AlertSeverity, Detection, Event, Frame
 
 _SEVERITY_RANK: dict[AlertSeverity, int] = {
@@ -24,13 +24,6 @@ def format_alert_message(cls_label: str, behaviour: str, zone: str, ts: datetime
     """Format exact alert message, e.g. 'Person loitering at main gate, 00:01.'."""
     hh_mm = ts.strftime("%H:%M")
     return f"{cls_label.capitalize()} {behaviour} at {zone}, {hh_mm}."
-
-
-def _in_hour_window(hour: int, start_hour: int, end_hour: int) -> bool:
-    """Return True if `hour` (0..23) falls within [start_hour, end_hour) wrapping midnight."""
-    if start_hour > end_hour:
-        return hour >= start_hour or hour < end_hour
-    return start_hour <= hour < end_hour
 
 
 class RuleEngine:
@@ -120,7 +113,7 @@ class RuleEngine:
             if det.cls == "person" and "NIGHT_PERSON" in self._rules:
                 rule = self._rules["NIGHT_PERSON"]
                 params: dict = rule.get("params", {})  # type: ignore[assignment]
-                if _in_hour_window(
+                if in_hour_window(
                     frame.ts.hour,
                     int(params["start_hour"]),
                     int(params["end_hour"]),
@@ -149,7 +142,7 @@ class RuleEngine:
                 if not in_dwell and state is not None and state.current_zone == zone:
                     in_dwell = (frame.ts - state.zone_entered_at).total_seconds() >= dwell_thr
                 if in_dwell:
-                    is_night = _in_hour_window(
+                    is_night = in_hour_window(
                         frame.ts.hour,
                         int(params["night_start_hour"]),
                         int(params["night_end_hour"]),
@@ -172,33 +165,25 @@ class RuleEngine:
                         )
 
             # 3. RESTRICTED_ZONE
-            if "RESTRICTED_ZONE" in self._rules and zone in self._zones:
-                zcfg = self._zones[zone]
-                if zcfg.restricted:
-                    is_restricted_now = (
-                        True
-                        if zcfg.restricted_hours is None
-                        else _in_hour_window(frame.ts.hour, zcfg.restricted_hours[0], zcfg.restricted_hours[1])
+            if "RESTRICTED_ZONE" in self._rules and is_zone_restricted(zone, frame.ts, self._zones):
+                rule = self._rules["RESTRICTED_ZONE"]
+                params = rule.get("params", {})  # type: ignore[assignment]
+                sev = rule["severity"]  # type: ignore[assignment]
+                if self._can_fire(
+                    "RESTRICTED_ZONE", det.track_id, zone, frame.ts, sev, float(params["cooldown_sec"])
+                ):
+                    alerts.append(
+                        self._make_alert(
+                            rule_id="RESTRICTED_ZONE",
+                            severity=sev,
+                            zone=zone,
+                            track_id=det.track_id,
+                            ts=frame.ts,
+                            message=format_alert_message(det.cls, "in restricted zone", zone, frame.ts),
+                            frame_id=frame.frame_id,
+                            recommendation=str(rule["recommendation"]),
+                        )
                     )
-                    if is_restricted_now:
-                        rule = self._rules["RESTRICTED_ZONE"]
-                        params = rule.get("params", {})  # type: ignore[assignment]
-                        sev = rule["severity"]  # type: ignore[assignment]
-                        if self._can_fire(
-                            "RESTRICTED_ZONE", det.track_id, zone, frame.ts, sev, float(params["cooldown_sec"])
-                        ):
-                            alerts.append(
-                                self._make_alert(
-                                    rule_id="RESTRICTED_ZONE",
-                                    severity=sev,
-                                    zone=zone,
-                                    track_id=det.track_id,
-                                    ts=frame.ts,
-                                    message=format_alert_message(det.cls, "in restricted zone", zone, frame.ts),
-                                    frame_id=frame.frame_id,
-                                    recommendation=str(rule["recommendation"]),
-                                )
-                            )
 
             # 4. REPEAT_VEHICLE
             if det.cls in VEHICLE_CLASSES and "REPEAT_VEHICLE" in self._rules and state is not None:

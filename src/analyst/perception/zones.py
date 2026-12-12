@@ -1,8 +1,9 @@
-"""Zone polygon loading and point-in-polygon assignment."""
+"""Zone polygon loading, point-in-polygon assignment, and restriction checks."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 
 import yaml
@@ -23,6 +24,33 @@ def load_zones(path: str | Path) -> list[ZoneConfig]:
     data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
     raw_zones = data.get("zones", [])
     return [ZoneConfig(**item) for item in raw_zones]
+
+
+def in_hour_window(hour: int, start_hour: int, end_hour: int) -> bool:
+    """Return True if `hour` (0..23) falls within [start_hour, end_hour) wrapping midnight."""
+    if start_hour > end_hour:
+        return hour >= start_hour or hour < end_hour
+    return start_hour <= hour < end_hour
+
+
+def is_zone_restricted(
+    zone_name: str | None,
+    ts: datetime,
+    zones: Sequence[ZoneConfig] | Mapping[str, ZoneConfig],
+) -> bool:
+    """Return True if `zone_name` is restricted at timestamp `ts`."""
+    if not zone_name:
+        return False
+    zcfg = (
+        zones.get(zone_name)
+        if isinstance(zones, Mapping)
+        else next((z for z in zones if z.name == zone_name), None)
+    )
+    if zcfg is None or not zcfg.restricted:
+        return False
+    if zcfg.restricted_hours is None:
+        return True
+    return in_hour_window(ts.hour, zcfg.restricted_hours[0], zcfg.restricted_hours[1])
 
 
 def bbox_bottom_center(
