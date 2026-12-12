@@ -13,17 +13,21 @@ _SRC_DIR = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 import yaml
 from PIL import Image, ImageDraw
 
 from analyst.agent import answer_question, summarize_video
+from analyst.features import load_features
+from analyst.hud import battery_color_rgb, extract_battery_series
 from analyst.perception.zones import ZoneConfig, is_zone_restricted, load_zones
 from analyst.store import AnalystStore
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 ZONES_PATH = ROOT_DIR / "config" / "zones.yaml"
+HUD_VIDEO = ROOT_DIR / "data" / "video" / "hud_patrol.mp4"
 WALKTHROUGH_VIDEO = ROOT_DIR / "data" / "video" / "walkthrough.mp4"
 
 SCENARIOS: dict[str, Path] = {
@@ -293,11 +297,18 @@ def main() -> None:
             f"**Reasoning Engine:** {'🟢 LLM API Connected' if llm_ready else '🔵 Deterministic Fallback (No Key)'}"
         )
 
+    flags = load_features()
     store = AnalystStore(db_path)
     stats = store.summary_stats()
     zones = _load_zones_safe()
     frames = _get_all_frames(db_path)
     summary_text = summarize_video(store, use_llm=True)
+
+    max_pos = max(0, len(frames) - 1)
+    if "timeline_pos" not in st.session_state:
+        st.session_state["timeline_pos"] = 0
+    elif int(st.session_state["timeline_pos"]) > max_pos:
+        st.session_state["timeline_pos"] = 0
 
     with st.sidebar:
         st.markdown(f"**Patrol Duration:** `{stats['duration_sec']} s`")
@@ -362,9 +373,82 @@ def main() -> None:
             unsafe_allow_html=True,
         )
 
-    tab_alerts, tab_events, tab_frames, tab_ask = st.tabs(
-        ["🚨 Alerts", "📜 Event Log", "🎞️ Frames & Telemetry", "💬 Ask Analyst"]
-    )
+    tab_names = []
+    if flags.battery_hud:
+        tab_names.append("📡 Live view")
+    tab_names.extend(["🚨 Alerts", "📜 Event Log", "🎞️ Frames & Telemetry", "💬 Ask Analyst"])
+    tabs = st.tabs(tab_names)
+    tab_idx = 0
+    if flags.battery_hud:
+        tab_live = tabs[tab_idx]
+        tab_idx += 1
+        with tab_live:
+            st.markdown("### 📡 Annotated Patrol Feed & Battery Telemetry")
+            live_left, live_right = st.columns([3, 2])
+            with live_left:
+                if selected_name.startswith("Real Night Patrol") and HUD_VIDEO.exists():
+                    st.video(str(HUD_VIDEO))
+                    st.caption(
+                        "Annotated H.264 feed with live REC HUD, simulated clock, battery gauge, "
+                        "tracked bounding boxes, zones, and 2 s alert flash banners."
+                    )
+                elif selected_name.startswith("Real Night Patrol") and WALKTHROUGH_VIDEO.exists():
+                    st.video(str(WALKTHROUGH_VIDEO))
+                else:
+                    st.info("HUD MP4 is generated for the recorded patrol video (`Real Night Patrol`). Showing synced telemetry below.")
+
+            with live_right:
+                batt_series, batt_markers = extract_battery_series(db_path)
+                if not batt_series:
+                    st.info("No telemetry points in this database.")
+                else:
+                    df_batt = pd.DataFrame(batt_series)
+                    cur_pos = min(int(st.session_state.get("timeline_pos", 0)), len(df_batt) - 1)
+                    cur_row = df_batt.iloc[cur_pos]
+                    col_name, _ = battery_color_rgb(float(cur_row["battery_pct"]))
+                    pill_col = {"green": "#22C55E", "amber": "#F59E0B", "red": "#EF4444"}.get(col_name, "#38BDF8")
+                    st.markdown(
+                        f"**Cursor:** Frame `{int(cur_row['frame_id'])}` (`t={cur_row['t_sec']:.1f}s`) · "
+                        f"<span style='color:{pill_col};font-weight:700;'>Battery {cur_row['battery_pct']:.1f}% ({col_name.upper()})</span>",
+                        unsafe_allow_html=True,
+                    )
+                    base = alt.Chart(df_batt).encode(
+                        x=alt.X("t_sec:Q", title="Elapsed Patrol Time (s)"),
+                        y=alt.Y("battery_pct:Q", title="Battery (%)", scale=alt.Scale(domain=[0, 100])),
+                        tooltip=["frame_id:Q", "t_sec:Q", "battery_pct:Q", "zone:N"],
+                    )
+                    line = base.mark_line(color="#38BDF8", strokeWidth=2.5)
+                    pts = base.mark_circle(size=24).encode(
+                        color=alt.Color(
+                            "color:N",
+                            scale=alt.Scale(
+                                domain=["green", "amber", "red"],
+                                range=["#22C55E", "#F59E0B", "#EF4444"],
+                            ),
+                            legend=None,
+                        )
+                    )
+                    cursor_df = pd.DataFrame([{"t_sec": float(cur_row["t_sec"]), "battery_pct": float(cur_row["battery_pct"])}])
+                    cursor_rule = alt.Chart(cursor_df).mark_rule(color="#F8FAFC", strokeDash=[4, 4], strokeWidth=2).encode(x="t_sec:Q")
+                    cursor_dot = alt.Chart(cursor_df).mark_point(color="#F8FAFC", size=110, filled=True).encode(x="t_sec:Q", y="battery_pct:Q")
+                    layers = [line, pts, cursor_rule, cursor_dot]
+                    if batt_markers:
+                        df_mark = pd.DataFrame(batt_markers)
+                        marker_pts = alt.Chart(df_mark).mark_point(
+                            shape="triangle-down", size=160, color="#EF4444", filled=True
+                        ).encode(
+                            x="t_sec:Q",
+                            y="battery_pct:Q",
+                            tooltip=["severity:N", "t_sec:Q", "battery_pct:Q", "message:N"],
+                        )
+                        layers.append(marker_pts)
+                    st.altair_chart(alt.layer(*layers).properties(height=300), use_container_width=True)
+                    if batt_markers:
+                        st.markdown("**LOW_BATTERY Triggers:**")
+                        for m in batt_markers:
+                            st.caption(f"🔴 {m['severity']} at t={m['t_sec']:.1f}s (Frame #{m['frame_id']}): {m['message']}")
+
+    tab_alerts, tab_events, tab_frames, tab_ask = tabs[tab_idx:]
 
     # --- TAB 1: ALERTS ---
     with tab_alerts:
@@ -487,9 +571,9 @@ def main() -> None:
                 pos = st.slider(
                     "Timeline Frame",
                     min_value=0,
-                    max_value=max(0, len(frames) - 1),
-                    value=0,
+                    max_value=max_pos,
                     format="Frame %d",
+                    key="timeline_pos",
                 )
 
             cur_frame = frames[pos]

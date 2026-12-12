@@ -16,3 +16,8 @@ Transparent log of what the AI coding agent (Antigravity) generated vs. what Kis
 ## Phase 3: Agent, Dashboard, Docs, Verification
 - **Agent generated:** `llm.py`, `agent.py` (tool wrappers + deterministic keyword-router fallback + cached 1-sentence summary), `test_agent_fallback.py`, `test_summary_fallback.py`, `app/streamlit_app.py` (dark tactical command-center UI with scenario switcher, KPI cards, alert frame overlays, RGB event log, frame/telemetry inspector, and Ask Analyst chat), `.streamlit/config.toml`, and `docs/*.md`.
 - **Kishan's direction & iterations:** Directed making the dashboard interactive, modern, and visually engaging while keeping `requirements-app.txt` free of heavy ML dependencies.
+
+## Post-MVP Additional Features (Branch `additional-features`)
+- **Feature 1 (Battery HUD on Recorded Video):**
+  - **Agent wrote:** `src/analyst/hud.py` (battery RGB/BGR color thresholds, `<10%` blink state, DB battery series extractor), `scripts/render_video.py` (CPU OpenCV HUD renderer writing browser-playable H.264 `data/video/hud_patrol.mp4` in 55 s), configurable telemetry curve in `config/scenario.yaml` + `scripts/build_index.py`, `"📡 Live view"` tab with Altair battery-vs-time chart and synced cursor in `app/streamlit_app.py`, and `tests/test_feature1_hud.py` (`52 passed`).
+  - **Kishan's direction:** Requested branch `additional-features`, feature gating via `config/features.yaml`, and real battery/alert HUD telemetry verification.
