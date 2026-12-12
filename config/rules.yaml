@@ -56,3 +56,12 @@ rules:
       max_alt_m: 120
       cooldown_sec: 120
     recommendation: "Command drone to return within 10-120 m operating altitude."
+
+  - id: UNKNOWN_VEHICLE_NIGHT
+    enabled: true
+    severity: LOW
+    params:
+      start_hour: 22
+      end_hour: 5
+      cooldown_sec: 120
+    recommendation: "Verify unfamiliar night vehicle in {zone} against shift log."

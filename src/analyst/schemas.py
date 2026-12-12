@@ -9,7 +9,15 @@ from pydantic import BaseModel, Field, field_validator
 
 ObjectClass = Literal["person", "car", "truck", "bus", "motorcycle", "bicycle"]
 FrameSource = Literal["text", "video"]
-EventType = Literal["appeared", "entered_zone", "exited_zone", "dwell", "reappeared"]
+EventType = Literal[
+    "appeared",
+    "entered_zone",
+    "exited_zone",
+    "dwell",
+    "reappeared",
+    "new_vehicle",
+    "known_vehicle",
+]
 AlertSeverity = Literal["LOW", "MEDIUM", "HIGH"]
 
 

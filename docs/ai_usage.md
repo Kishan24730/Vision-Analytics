@@ -30,3 +30,6 @@ Transparent log of what the AI coding agent (Antigravity) generated vs. what Kis
 - **Feature 4 (Measured Evaluation):**
   - **Agent wrote:** `src/analyst/eval_metrics.py` (IoU matching, per-class detection P/R/F1, alert P/R, CPU latency markdown formatter), `scripts/eval.py` (compares baseline `yolov8n` vs `sahi_2x2_yolov8n` / `yolov8s` on CPU and fails clearly if `eval/labels.csv` is absent without fabricating labels), `"📊 Evaluation"` tab in `app/streamlit_app.py`, and `tests/test_feature4_eval.py` (`58 passed`).
   - **Kishan's direction:** Enforced zero fabricated labels (`eval/labels.csv` must be hand-labeled) and real CPU `ms/frame` comparison.
+- **Feature 5 (Vehicle Familiarity):**
+  - **Agent wrote:** `vehicle_signatures` persistent SQLite table in `src/analyst/store.py`, `VehicleFamiliarityMonitor` in `src/analyst/familiarity.py` emitting `new_vehicle` vs `known_vehicle` events + optional `LOW` `UNKNOWN_VEHICLE_NIGHT` alert, `config/rules.yaml` rule entry, `pipeline.py` flag gating, and `tests/test_feature5_familiarity.py` (`59 passed`).
+  - **Kishan's direction:** Scoped signature to `class + dominant color` persisted across scenarios.

@@ -97,6 +97,15 @@ class AnalystStore:
                     value TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS vehicle_signatures (
+                    signature TEXT PRIMARY KEY,
+                    cls TEXT NOT NULL,
+                    color TEXT,
+                    first_seen TEXT NOT NULL,
+                    last_seen TEXT NOT NULL,
+                    sighting_count INTEGER NOT NULL
+                );
+
                 CREATE VIRTUAL TABLE IF NOT EXISTS frames_fts USING fts5(
                     frame_id UNINDEXED,
                     description
@@ -258,6 +267,43 @@ class AnalystStore:
                     for t in tracks.values()
                 ],
             )
+
+    def record_vehicle_sighting(
+        self,
+        signature: str,
+        cls: str,
+        color: str | None,
+        ts: datetime,
+    ) -> tuple[bool, int]:
+        """Insert or update persistent vehicle signature across scenarios. Returns `(is_new, count)`."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT sighting_count FROM vehicle_signatures WHERE signature = ?",
+                (signature,),
+            ).fetchone()
+            if row is None:
+                conn.execute(
+                    """
+                    INSERT INTO vehicle_signatures (signature, cls, color, first_seen, last_seen, sighting_count)
+                    VALUES (?, ?, ?, ?, ?, 1)
+                    """,
+                    (signature, cls, color, ts.isoformat(), ts.isoformat()),
+                )
+                return True, 1
+            new_count = int(row["sighting_count"]) + 1
+            conn.execute(
+                "UPDATE vehicle_signatures SET last_seen = ?, sighting_count = ? WHERE signature = ?",
+                (ts.isoformat(), new_count, signature),
+            )
+            return False, new_count
+
+    def list_vehicle_signatures(self) -> list[dict[str, object]]:
+        """Return persistent known vehicle signatures stored in the DB."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM vehicle_signatures ORDER BY sighting_count DESC, first_seen ASC"
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     def set_metadata(self, key: str, value: str) -> None:
         """Store a key-value metadata string (e.g., cached summary)."""

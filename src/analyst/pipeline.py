@@ -9,6 +9,7 @@ import yaml
 
 from analyst.events import EventTracker
 from analyst.evidence import populate_alert_evidence
+from analyst.familiarity import VehicleFamiliarityMonitor
 from analyst.features import FeatureFlags, load_features
 from analyst.rules import RuleEngine
 from analyst.schemas import Alert, Detection, Event, Frame
@@ -45,6 +46,19 @@ def run(
         include_trace=flags.alert_evidence,
     )
 
+    fam_monitor: VehicleFamiliarityMonitor | None = None
+    if flags.vehicle_familiarity:
+        rules_by_id = {r["id"]: r for r in raw_rules.get("rules", []) if r.get("enabled", True)}
+        unk_rule = rules_by_id.get("UNKNOWN_VEHICLE_NIGHT")
+        unk_params = (unk_rule or {}).get("params", {})
+        fam_monitor = VehicleFamiliarityMonitor(
+            store=store,
+            night_start_hour=int(unk_params.get("start_hour", 22)),
+            night_end_hour=int(unk_params.get("end_hour", 5)),
+            enable_night_alert=unk_rule is not None,
+            include_trace=flags.alert_evidence,
+        )
+
     store.clear()
 
     all_events: list[Event] = []
@@ -56,6 +70,10 @@ def run(
         assert all(isinstance(d, Detection) for d in detections)
         events = tracker.process_frame(frame, detections)
         alerts = engine.evaluate(frame, detections, events, tracker.track_states())
+        if fam_monitor is not None:
+            fam_evts, fam_alerts = fam_monitor.process_frame(frame, detections)
+            events = [*events, *fam_evts]
+            alerts = [*alerts, *fam_alerts]
         store.save_frame_bundle(frame, detections, events, alerts)
         all_events.extend(events)
         all_alerts.extend(alerts)
