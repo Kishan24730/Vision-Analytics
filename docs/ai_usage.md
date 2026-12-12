@@ -27,3 +27,6 @@ Transparent log of what the AI coding agent (Antigravity) generated vs. what Kis
 - **Feature 3 (Zone Map + Drone Path):**
   - **Agent wrote:** `src/analyst/zonemap.py` (tile-free 2D normalized site plan from `config/zones.yaml`, projected telemetry path, zone-scoped alert pins, synced drone marker), `"🗺️ Zone Map"` tab in `app/streamlit_app.py`, and `tests/test_feature3_map.py` (`56 passed`).
   - **Kishan's direction:** Requested telemetry-synced drone marker and no external map tiles.
+- **Feature 4 (Measured Evaluation):**
+  - **Agent wrote:** `src/analyst/eval_metrics.py` (IoU matching, per-class detection P/R/F1, alert P/R, CPU latency markdown formatter), `scripts/eval.py` (compares baseline `yolov8n` vs `sahi_2x2_yolov8n` / `yolov8s` on CPU and fails clearly if `eval/labels.csv` is absent without fabricating labels), `"📊 Evaluation"` tab in `app/streamlit_app.py`, and `tests/test_feature4_eval.py` (`58 passed`).
+  - **Kishan's direction:** Enforced zero fabricated labels (`eval/labels.csv` must be hand-labeled) and real CPU `ms/frame` comparison.

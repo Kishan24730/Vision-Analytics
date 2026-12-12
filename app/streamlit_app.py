@@ -30,6 +30,9 @@ ROOT_DIR = Path(__file__).resolve().parents[1]
 ZONES_PATH = ROOT_DIR / "config" / "zones.yaml"
 HUD_VIDEO = ROOT_DIR / "data" / "video" / "hud_patrol.mp4"
 WALKTHROUGH_VIDEO = ROOT_DIR / "data" / "video" / "walkthrough.mp4"
+EVAL_RESULTS_MD = ROOT_DIR / "eval" / "results.md"
+EVAL_METRICS_JSON = ROOT_DIR / "eval" / "metrics.json"
+EVAL_LABELS_CSV = ROOT_DIR / "eval" / "labels.csv"
 
 SCENARIOS: dict[str, Path] = {
     "Real Night Patrol (Cork Terminal)": ROOT_DIR / "data" / "analyst.db",
@@ -380,6 +383,8 @@ def main() -> None:
     if flags.zone_map:
         tab_names.append("🗺️ Zone Map")
     tab_names.extend(["🚨 Alerts", "📜 Event Log", "🎞️ Frames & Telemetry", "💬 Ask Analyst"])
+    if flags.evaluation_tab:
+        tab_names.append("📊 Evaluation")
     tabs = st.tabs(tab_names)
     tab_idx = 0
     if flags.battery_hud:
@@ -491,7 +496,11 @@ def main() -> None:
                         for pin in pins[:10]:
                             st.caption(f"{'🔴' if pin['severity']=='HIGH' else '🟠' if pin['severity']=='MEDIUM' else '🔵'} [{pin['severity']}] {pin['rule_id']} @{pin['zone']}: {pin['message']}")
 
-    tab_alerts, tab_events, tab_frames, tab_ask = tabs[tab_idx:]
+    if flags.evaluation_tab:
+        tab_alerts, tab_events, tab_frames, tab_ask, tab_eval = tabs[tab_idx:]
+    else:
+        tab_alerts, tab_events, tab_frames, tab_ask = tabs[tab_idx:]
+        tab_eval = None
 
     # --- TAB 1: ALERTS ---
     with tab_alerts:
@@ -717,6 +726,58 @@ def main() -> None:
                 if item["data"]:
                     with st.expander("View Grounded Tool Evidence"):
                         st.json(item["data"][:10] if isinstance(item["data"], list) else item["data"])
+
+    if tab_eval is not None:
+        with tab_eval:
+            st.markdown("### 📊 Measured Evaluation (Hand-Labeled Ground Truth)")
+            if EVAL_METRICS_JSON.exists():
+                metrics = json.loads(EVAL_METRICS_JSON.read_text(encoding="utf-8"))
+                base_m = metrics["baseline"]
+                up_m = metrics["upgrade"]
+                c1, c2, c3, c4 = st.columns(4)
+                c1.metric(
+                    "Det Recall",
+                    f"{up_m['overall_detection']['recall']:.3f}",
+                    delta=f"{up_m['overall_detection']['recall'] - base_m['overall_detection']['recall']:+.3f}",
+                )
+                c2.metric(
+                    "Det Precision",
+                    f"{up_m['overall_detection']['precision']:.3f}",
+                    delta=f"{up_m['overall_detection']['precision'] - base_m['overall_detection']['precision']:+.3f}",
+                )
+                c3.metric(
+                    "Alert Recall",
+                    f"{up_m['alerts']['recall']:.3f}",
+                    delta=f"{up_m['alerts']['recall'] - base_m['alerts']['recall']:+.3f}",
+                )
+                c4.metric(
+                    "Upgrade CPU Latency",
+                    f"{up_m['ms_per_frame']:.1f} ms/f",
+                    delta=f"{up_m['ms_per_frame'] - base_m['ms_per_frame']:+.1f} ms/f",
+                    delta_color="inverse",
+                )
+                if EVAL_RESULTS_MD.exists():
+                    st.markdown(EVAL_RESULTS_MD.read_text(encoding="utf-8"))
+            elif EVAL_RESULTS_MD.exists():
+                st.markdown(EVAL_RESULTS_MD.read_text(encoding="utf-8"))
+            else:
+                labels_status = "found" if EVAL_LABELS_CSV.exists() else "not found"
+                st.warning(
+                    f"No evaluation results generated yet (`eval/labels.csv` is {labels_status}). "
+                    "Labels are never fabricated automatically."
+                )
+                st.markdown(
+                    """
+                    To generate measured per-class precision/recall & CPU latency deltas:
+                    1. Hand-label ~50 frames in `eval/labels.csv` with columns:
+                       `frame_id,cls,x1,y1,x2,y2,expected_alert_rule`
+                    2. Run offline:
+                       ```bash
+                       python scripts/eval.py --labels eval/labels.csv --upgrade sahi
+                       ```
+                    3. Refresh this dashboard to inspect `eval/results.md` and `eval/metrics.json`.
+                    """
+                )
 
 
 if __name__ == "__main__":
