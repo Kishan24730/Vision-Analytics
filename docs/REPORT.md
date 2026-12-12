@@ -1,7 +1,7 @@
 # Drone Security Analyst Agent — Technical Report
 
 **Author:** Kishan Patil  
-**Target Role:** FlytBase Agentic AI Engineer Assignment  
+**Project:** Vision Analytics — Drone Security Analyst Agent  
 **Stack:** Python 3.11 · YOLOv8n + ByteTrack (CPU) · OpenCV HSV/RGB · Pydantic v2 · SQLite + FTS5 · Streamlit
 
 ---

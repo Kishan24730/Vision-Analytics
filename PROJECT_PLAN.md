@@ -1,6 +1,6 @@
 # Drone Security Analyst Agent: MVP Plan (CPU-only, 3 phases)
 
-Target: FlytBase Agentic AI Engineer assignment. Built and verified by an AI coding agent (Antigravity), directed by Kishan.
+Target: Vision Analytics — Drone Security Analyst Agent. Built and verified by an AI coding agent (Antigravity), directed by Kishan.
 
 ## 0. Global constraints (put a copy in `PROJECT_RULES.md` at repo root; tell the agent to read it first)
 

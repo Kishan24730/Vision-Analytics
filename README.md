@@ -1,6 +1,6 @@
 # Drone Security Analyst Agent (CPU-Only MVP)
 
-CPU-only drone security analyst pipeline built for the FlytBase Agentic AI Engineer assignment.
+CPU-only drone security analyst pipeline and interactive dashboard for Vision Analytics.
 
 ## Quickstart (Auto-Bootstrap Runner)
 
