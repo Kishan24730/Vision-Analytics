@@ -49,6 +49,18 @@ class Detection(BaseModel):
     bbox: list[float]
     zone: str | None = None
     color: str | None = None
+    rgb: tuple[int, int, int] | None = None
+
+    @field_validator("rgb")
+    @classmethod
+    def validate_rgb(cls, value: tuple[int, int, int] | None) -> tuple[int, int, int] | None:
+        """Ensure RGB channels are integers in [0, 255] when present."""
+        if value is None:
+            return None
+        r, g, b = value
+        if not (0 <= r <= 255 and 0 <= g <= 255 and 0 <= b <= 255):
+            raise ValueError(f"RGB channels must be in [0, 255], got {value}")
+        return (int(r), int(g), int(b))
 
     @field_validator("bbox")
     @classmethod

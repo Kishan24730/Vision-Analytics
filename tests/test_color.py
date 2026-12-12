@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from analyst.perception.color import classify_vehicle_color
+from analyst.perception.color import classify_vehicle_color, extract_vehicle_color_rgb
 
 
 @pytest.mark.parametrize(
@@ -26,3 +26,11 @@ def test_classify_vehicle_color_basic(bgr: tuple[int, int, int], expected: str) 
 def test_classify_vehicle_color_empty_crop_returns_other() -> None:
     img = np.zeros((100, 100, 3), dtype=np.uint8)
     assert classify_vehicle_color(img, [50.0, 50.0, 50.0, 50.0]) == "other"
+
+
+def test_extract_vehicle_color_rgb_returns_exact_channels() -> None:
+    img = np.zeros((100, 100, 3), dtype=np.uint8)
+    img[:, :] = (40, 80, 210)  # BGR -> RGB (210, 80, 40)
+    color, rgb = extract_vehicle_color_rgb(img, [10.0, 10.0, 90.0, 90.0])
+    assert color == "red"
+    assert rgb == (210, 80, 40)

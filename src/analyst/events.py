@@ -17,10 +17,15 @@ def format_log_message(
     zone: str,
     ts: datetime,
     verb: str = "spotted",
+    rgb: tuple[int, int, int] | None = None,
 ) -> str:
-    """Format exact log message, e.g. 'Blue truck spotted at garage, 12:00.'."""
-    hh_mm = ts.strftime("%H:%M")
+    """Format log message; uses RGB + seconds when RGB is available, else exact HH:MM template."""
     subject = f"{color.capitalize()} {cls_name}" if color else cls_name.capitalize()
+    if rgb is not None:
+        r, g, b = rgb
+        hh_mm_ss = ts.strftime("%H:%M:%S")
+        return f"{subject} (RGB {r}, {g}, {b}) {verb} at {zone}, {hh_mm_ss}."
+    hh_mm = ts.strftime("%H:%M")
     return f"{subject} {verb} at {zone}, {hh_mm}."
 
 
@@ -38,6 +43,7 @@ class TrackState(BaseModel):
     visit_count: int = 1
     dwell_emitted: bool = False
     color_counts: dict[str, int] = Field(default_factory=dict)
+    last_rgb: tuple[int, int, int] | None = None
 
     def majority_color(self) -> str | None:
         """Return the most frequently observed color for this track."""
@@ -119,8 +125,10 @@ class EventTracker:
                     visit_count=1,
                     dwell_emitted=False,
                     color_counts=counts,
+                    last_rgb=det.rgb,
                 )
                 self._tracks[track_id] = state
+                verb = "passed" if det.rgb is not None else "spotted"
                 events.append(
                     self._emit(
                         ts=frame.ts,
@@ -130,12 +138,14 @@ class EventTracker:
                         color=state.color,
                         event_type="appeared",
                         zone=zone,
-                        message=format_log_message(det.cls, state.color, zone, frame.ts, "spotted"),
+                        message=format_log_message(det.cls, state.color, zone, frame.ts, verb, rgb=det.rgb),
                     )
                 )
                 continue
 
-            # Update majority color and class if needed.
+            # Update majority color, latest RGB, and class if needed.
+            if det.rgb is not None:
+                state.last_rgb = det.rgb
             if det.color:
                 counter = Counter(state.color_counts)
                 counter[det.color] += 1
@@ -162,7 +172,9 @@ class EventTracker:
                         color=state.color,
                         event_type="reappeared",
                         zone=zone,
-                        message=format_log_message(state.cls, state.color, zone, frame.ts, "reappeared"),
+                        message=format_log_message(
+                            state.cls, state.color, zone, frame.ts, "reappeared", rgb=state.last_rgb
+                        ),
                     )
                 )
                 continue
@@ -178,7 +190,9 @@ class EventTracker:
                         color=state.color,
                         event_type="exited_zone",
                         zone=old_zone,
-                        message=format_log_message(state.cls, state.color, old_zone, frame.ts, "exited"),
+                        message=format_log_message(
+                            state.cls, state.color, old_zone, frame.ts, "exited", rgb=state.last_rgb
+                        ),
                     )
                 )
                 state.current_zone = zone
@@ -195,7 +209,9 @@ class EventTracker:
                         color=state.color,
                         event_type="entered_zone",
                         zone=zone,
-                        message=format_log_message(state.cls, state.color, zone, frame.ts, "entered"),
+                        message=format_log_message(
+                            state.cls, state.color, zone, frame.ts, "entered", rgb=state.last_rgb
+                        ),
                     )
                 )
             else:
@@ -211,7 +227,9 @@ class EventTracker:
                             color=state.color,
                             event_type="dwell",
                             zone=zone,
-                            message=format_log_message(state.cls, state.color, zone, frame.ts, "dwelling"),
+                            message=format_log_message(
+                                state.cls, state.color, zone, frame.ts, "dwelling", rgb=state.last_rgb
+                            ),
                         )
                     )
 

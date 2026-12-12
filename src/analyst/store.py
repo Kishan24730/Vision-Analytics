@@ -50,7 +50,8 @@ class AnalystStore:
                     conf REAL NOT NULL,
                     bbox_json TEXT NOT NULL,
                     zone TEXT,
-                    color TEXT
+                    color TEXT,
+                    rgb_json TEXT
                 );
 
                 CREATE TABLE IF NOT EXISTS events (
@@ -105,6 +106,9 @@ class AnalystStore:
                 CREATE INDEX IF NOT EXISTS idx_alerts_severity_ts ON alerts(severity, ts);
                 """
             )
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(detections)").fetchall()}
+            if "rgb_json" not in cols:
+                conn.execute("ALTER TABLE detections ADD COLUMN rgb_json TEXT")
 
     def clear(self) -> None:
         """Delete all rows across tables for clean idempotent rebuilds."""
@@ -155,8 +159,8 @@ class AnalystStore:
             conn.execute("DELETE FROM detections WHERE frame_id = ?", (frame.frame_id,))
             conn.executemany(
                 """
-                INSERT INTO detections (frame_id, track_id, cls, conf, bbox_json, zone, color)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO detections (frame_id, track_id, cls, conf, bbox_json, zone, color, rgb_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -167,6 +171,7 @@ class AnalystStore:
                         json.dumps(d.bbox),
                         d.zone,
                         d.color,
+                        json.dumps(list(d.rgb)) if d.rgb is not None else None,
                     )
                     for d in detections
                 ],
@@ -268,6 +273,8 @@ class AnalystStore:
 
     @staticmethod
     def _row_to_detection(row: sqlite3.Row) -> Detection:
+        raw_rgb = row["rgb_json"] if "rgb_json" in row.keys() else None
+        rgb_tuple = tuple(json.loads(raw_rgb)) if raw_rgb else None
         return Detection(
             frame_id=int(row["frame_id"]),
             track_id=int(row["track_id"]),
@@ -276,6 +283,7 @@ class AnalystStore:
             bbox=json.loads(row["bbox_json"]),
             zone=row["zone"],
             color=row["color"],
+            rgb=rgb_tuple,  # type: ignore[arg-type]
         )
 
     @staticmethod

@@ -319,3 +319,22 @@ def test_empty_night_no_false_alert(tmp_path: Path) -> None:
     run_pipeline(TextAdapter(p), store, RULES_PATH, ZONES_PATH)
 
     assert store.alerts() == []
+
+
+def test_video_rgb_passed_sentence() -> None:
+    tracker = EventTracker()
+    ts = datetime(2026, 12, 12, 23, 58, 12)
+    frame = _make_frame(0, ts, 12.0, zone="main gate")
+    det = Detection(
+        frame_id=0,
+        track_id=71,
+        cls="car",
+        conf=0.88,
+        bbox=[100.0, 200.0, 180.0, 260.0],
+        zone="main gate",
+        color="red",
+        rgb=(192, 44, 52),
+    )
+    events = tracker.process_frame(frame, [det])
+    assert len(events) == 1
+    assert events[0].message == "Red car (RGB 192, 44, 52) passed at main gate, 23:58:12."

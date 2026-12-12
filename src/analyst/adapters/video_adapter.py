@@ -9,7 +9,7 @@ from pathlib import Path
 import cv2
 
 from analyst.adapters.text_adapter import format_frame_description
-from analyst.perception.color import VEHICLE_CLASSES, classify_vehicle_color
+from analyst.perception.color import VEHICLE_CLASSES, extract_vehicle_color_rgb
 from analyst.perception.detector import Detector
 from analyst.perception.zones import ZoneConfig, assign_zone, load_zones
 from analyst.schemas import Detection, Frame
@@ -69,13 +69,12 @@ class VideoAdapter:
                 enriched: list[Detection] = []
                 for det in detections:
                     zone_name = assign_zone(det.bbox, self.zones, img_w=w_img, img_h=h_img)
-                    color_name = (
-                        classify_vehicle_color(frame_bgr, det.bbox)
-                        if det.cls in VEHICLE_CLASSES
-                        else None
-                    )
+                    if det.cls in VEHICLE_CLASSES:
+                        color_name, rgb_val = extract_vehicle_color_rgb(frame_bgr, det.bbox)
+                    else:
+                        color_name, rgb_val = None, None
                     enriched.append(
-                        det.model_copy(update={"zone": zone_name, "color": color_name})
+                        det.model_copy(update={"zone": zone_name, "color": color_name, "rgb": rgb_val})
                     )
 
                 signature = tuple(
@@ -95,6 +94,16 @@ class VideoAdapter:
 
                 telemetry = self.telemetry_sim.at(t_sec)
                 primary_zone = enriched[0].zone if enriched else telemetry.zone
+                if enriched:
+                    ts_hms = telemetry.ts.strftime("%H:%M:%S")
+                    phrases = []
+                    for d in enriched:
+                        col_txt = f"{d.color.capitalize()} " if d.color else ""
+                        rgb_txt = f" (RGB {d.rgb[0]}, {d.rgb[1]}, {d.rgb[2]})" if d.rgb else ""
+                        phrases.append(f"{col_txt}{d.cls}{rgb_txt} passed at {d.zone} at {ts_hms}")
+                    desc = "; ".join(phrases)
+                else:
+                    desc = format_frame_description(enriched, primary_zone)
                 frame = Frame(
                     frame_id=proc_idx,
                     ts=telemetry.ts,
@@ -102,7 +111,7 @@ class VideoAdapter:
                     telemetry=telemetry,
                     source="video",
                     thumb_path=thumb_path,
-                    description=format_frame_description(enriched, primary_zone),
+                    description=desc,
                 )
                 yield frame, enriched
 

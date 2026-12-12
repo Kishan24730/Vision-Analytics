@@ -1,36 +1,38 @@
 zones:
+  - name: dock
+    polygon:
+      - [0.02, 0.29]
+      - [0.32, 0.31]
+      - [0.63, 0.35]
+      - [0.63, 0.43]
+      - [0.35, 0.43]
+      - [0.02, 0.36]
+    restricted: true
+    restricted_hours: [22, 5]
+
   - name: main gate
     polygon:
-      - [0.05, 0.45]
-      - [0.60, 0.45]
+      - [0.22, 0.44]
+      - [0.58, 0.44]
       - [0.60, 0.98]
-      - [0.05, 0.98]
+      - [0.10, 0.98]
     restricted: false
     restricted_hours: null
 
   - name: garage
     polygon:
-      - [0.61, 0.35]
-      - [0.98, 0.35]
-      - [0.98, 0.98]
+      - [0.58, 0.36]
+      - [0.66, 0.36]
+      - [0.95, 0.98]
       - [0.61, 0.98]
-    restricted: true
-    restricted_hours: [22, 5]
-
-  - name: dock
-    polygon:
-      - [0.20, 0.22]
-      - [0.68, 0.22]
-      - [0.68, 0.44]
-      - [0.20, 0.44]
     restricted: true
     restricted_hours: [22, 5]
 
   - name: perimeter
     polygon:
-      - [0.70, 0.05]
-      - [0.98, 0.05]
-      - [0.98, 0.34]
-      - [0.70, 0.34]
+      - [0.02, 0.45]
+      - [0.21, 0.45]
+      - [0.09, 0.98]
+      - [0.02, 0.98]
     restricted: false
     restricted_hours: null

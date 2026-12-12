@@ -15,45 +15,110 @@ from analyst.adapters.video_adapter import VideoAdapter
 from analyst.perception.zones import load_zones
 
 
+def _draw_pill(
+    frame_bgr,
+    text: str,
+    x: int,
+    y: int,
+    bg_bgr: tuple[int, int, int],
+    fg_bgr: tuple[int, int, int] = (255, 255, 255),
+    scale: float = 0.45,
+    placed: list[tuple[int, int, int, int]] | None = None,
+    swatch_bgr: tuple[int, int, int] | None = None,
+) -> None:
+    """Draw a filled label pill with optional RGB swatch and collision avoidance."""
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    (tw, th), baseline = cv2.getTextSize(text, font, scale, 1)
+    pad_x, pad_y = 5, 4
+    swatch_w = (th + 6) if swatch_bgr is not None else 0
+    box_w = tw + pad_x * 2 + swatch_w
+    box_h = th + pad_y * 2 + baseline
+
+    h_img, w_img = frame_bgr.shape[:2]
+    px = max(2, min(w_img - box_w - 2, x))
+    py = max(2, min(h_img - box_h - 2, y))
+
+    if placed is not None:
+        for _ in range(8):
+            overlap = any(
+                not (px + box_w < ox1 or px > ox2 or py + box_h < oy1 or py > oy2)
+                for ox1, oy1, ox2, oy2 in placed
+            )
+            if not overlap:
+                break
+            py = max(2, py - box_h - 3)
+        placed.append((px, py, px + box_w, py + box_h))
+
+    cv2.rectangle(frame_bgr, (px, py), (px + box_w, py + box_h), bg_bgr, -1)
+    text_x = px + pad_x
+    if swatch_bgr is not None:
+        cv2.rectangle(
+            frame_bgr,
+            (px + 3, py + 3),
+            (px + 3 + th, py + 3 + th),
+            swatch_bgr,
+            -1,
+        )
+        cv2.rectangle(
+            frame_bgr,
+            (px + 3, py + 3),
+            (px + 3 + th, py + 3 + th),
+            (255, 255, 255),
+            1,
+        )
+        text_x += swatch_w
+    cv2.putText(
+        frame_bgr,
+        text,
+        (text_x, py + pad_y + th),
+        font,
+        scale,
+        fg_bgr,
+        1,
+        cv2.LINE_AA,
+    )
+
+
 def _draw_annotations(
     frame_bgr,
     detections,
     zones,
 ) -> None:
-    """Draw zone polygons and detection bboxes with track ID, color, and zone."""
+    """Draw zone polygons and detection bboxes with clean pills and RGB tags."""
     h_img, w_img = frame_bgr.shape[:2]
+    placed: list[tuple[int, int, int, int]] = []
     for z in zones:
         pts = [(int(px * w_img), int(py * h_img)) for px, py in z.polygon]
+        line_col = (0, 155, 255) if z.restricted else (255, 200, 40)
         for i in range(len(pts)):
-            cv2.line(frame_bgr, pts[i], pts[(i + 1) % len(pts)], (255, 200, 0), 1)
+            cv2.line(frame_bgr, pts[i], pts[(i + 1) % len(pts)], line_col, 2)
         if pts:
-            cv2.putText(
-                frame_bgr,
-                z.name,
-                (pts[0][0] + 4, pts[0][1] + 16),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.5,
-                (255, 200, 0),
-                1,
-            )
+            label = f"{z.name.upper()} [RESTRICTED]" if z.restricted else z.name.upper()
+            _draw_pill(frame_bgr, label, pts[0][0] + 4, pts[0][1] + 4, (20, 26, 36), line_col, scale=0.45)
 
     for det in detections:
         x1, y1, x2, y2 = [int(round(v)) for v in det.bbox]
-        cv2.rectangle(frame_bgr, (x1, y1), (x2, y2), (0, 255, 0), 2)
-        parts = [f"#{det.track_id}", det.cls]
+        cv2.rectangle(frame_bgr, (x1, y1), (x2, y2), (50, 235, 90), 2)
+        parts = [f"#{det.track_id}"]
         if det.color:
             parts.append(det.color)
+        parts.append(det.cls)
+        if det.rgb:
+            parts.append(f"rgb({det.rgb[0]},{det.rgb[1]},{det.rgb[2]})")
         if det.zone:
             parts.append(f"@{det.zone}")
         label = " ".join(parts)
-        cv2.putText(
+        swatch = (det.rgb[2], det.rgb[1], det.rgb[0]) if det.rgb else None
+        _draw_pill(
             frame_bgr,
             label,
-            (x1, max(16, y1 - 6)),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.5,
-            (0, 255, 0),
-            2,
+            x1,
+            max(4, y1 - 24),
+            (18, 24, 32),
+            (110, 255, 140),
+            scale=0.42,
+            placed=placed,
+            swatch_bgr=swatch,
         )
 
 
