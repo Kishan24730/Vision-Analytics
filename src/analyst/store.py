@@ -39,7 +39,8 @@ class AnalystStore:
                     telemetry_json TEXT NOT NULL,
                     source TEXT NOT NULL,
                     thumb_path TEXT,
-                    description TEXT NOT NULL
+                    description TEXT NOT NULL,
+                    description_vlm TEXT
                 );
 
                 CREATE TABLE IF NOT EXISTS detections (
@@ -108,7 +109,8 @@ class AnalystStore:
 
                 CREATE VIRTUAL TABLE IF NOT EXISTS frames_fts USING fts5(
                     frame_id UNINDEXED,
-                    description
+                    description,
+                    description_vlm
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_frames_ts ON frames(ts);
@@ -121,6 +123,19 @@ class AnalystStore:
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(detections)").fetchall()}
             if "rgb_json" not in cols:
                 conn.execute("ALTER TABLE detections ADD COLUMN rgb_json TEXT")
+            frame_cols = {r["name"] for r in conn.execute("PRAGMA table_info(frames)").fetchall()}
+            if "description_vlm" not in frame_cols:
+                conn.execute("ALTER TABLE frames ADD COLUMN description_vlm TEXT")
+            fts_cols = {r["name"] for r in conn.execute("PRAGMA table_info(frames_fts)").fetchall()}
+            if "description_vlm" not in fts_cols:
+                conn.execute("DROP TABLE frames_fts")
+                conn.execute(
+                    "CREATE VIRTUAL TABLE frames_fts USING fts5(frame_id UNINDEXED, description, description_vlm)"
+                )
+                conn.execute(
+                    "INSERT INTO frames_fts (frame_id, description, description_vlm) "
+                    "SELECT frame_id, description, COALESCE(description_vlm, '') FROM frames"
+                )
             alert_cols = {r["name"] for r in conn.execute("PRAGMA table_info(alerts)").fetchall()}
             if "evidence_frame_ids_json" not in alert_cols:
                 conn.execute("ALTER TABLE alerts ADD COLUMN evidence_frame_ids_json TEXT")
@@ -156,8 +171,8 @@ class AnalystStore:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO frames
-                (frame_id, ts, t_sec, telemetry_json, source, thumb_path, description)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                (frame_id, ts, t_sec, telemetry_json, source, thumb_path, description, description_vlm)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     frame.frame_id,
@@ -167,12 +182,13 @@ class AnalystStore:
                     frame.source,
                     frame.thumb_path,
                     frame.description,
+                    frame.description_vlm,
                 ),
             )
             conn.execute("DELETE FROM frames_fts WHERE frame_id = ?", (frame.frame_id,))
             conn.execute(
-                "INSERT INTO frames_fts (frame_id, description) VALUES (?, ?)",
-                (frame.frame_id, frame.description),
+                "INSERT INTO frames_fts (frame_id, description, description_vlm) VALUES (?, ?, ?)",
+                (frame.frame_id, frame.description, frame.description_vlm or ""),
             )
 
             conn.execute("DELETE FROM detections WHERE frame_id = ?", (frame.frame_id,))
@@ -305,6 +321,19 @@ class AnalystStore:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def update_frame_vlm_caption(self, frame_id: int, caption: str) -> None:
+        """Cache VLM caption on `frames.description_vlm` and refresh its FTS5 entry."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT description FROM frames WHERE frame_id = ?", (frame_id,)).fetchone()
+            if row is None:
+                return
+            conn.execute("UPDATE frames SET description_vlm = ? WHERE frame_id = ?", (caption, frame_id))
+            conn.execute("DELETE FROM frames_fts WHERE frame_id = ?", (frame_id,))
+            conn.execute(
+                "INSERT INTO frames_fts (frame_id, description, description_vlm) VALUES (?, ?, ?)",
+                (frame_id, str(row["description"]), caption),
+            )
+
     def set_metadata(self, key: str, value: str) -> None:
         """Store a key-value metadata string (e.g., cached summary)."""
         with self._connect() as conn:
@@ -321,6 +350,7 @@ class AnalystStore:
 
     @staticmethod
     def _row_to_frame(row: sqlite3.Row) -> Frame:
+        keys = set(row.keys())
         return Frame(
             frame_id=int(row["frame_id"]),
             ts=datetime.fromisoformat(row["ts"]),
@@ -329,6 +359,7 @@ class AnalystStore:
             source=row["source"],
             thumb_path=row["thumb_path"],
             description=row["description"],
+            description_vlm=row["description_vlm"] if "description_vlm" in keys else None,
         )
 
     @staticmethod

@@ -45,6 +45,7 @@ class Frame(BaseModel):
     source: FrameSource
     thumb_path: str | None = None
     description: str = ""
+    description_vlm: str | None = None
 
 
 class Detection(BaseModel):

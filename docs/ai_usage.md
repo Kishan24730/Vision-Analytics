@@ -33,3 +33,6 @@ Transparent log of what the AI coding agent (Antigravity) generated vs. what Kis
 - **Feature 5 (Vehicle Familiarity):**
   - **Agent wrote:** `vehicle_signatures` persistent SQLite table in `src/analyst/store.py`, `VehicleFamiliarityMonitor` in `src/analyst/familiarity.py` emitting `new_vehicle` vs `known_vehicle` events + optional `LOW` `UNKNOWN_VEHICLE_NIGHT` alert, `config/rules.yaml` rule entry, `pipeline.py` flag gating, and `tests/test_feature5_familiarity.py` (`59 passed`).
   - **Kishan's direction:** Scoped signature to `class + dominant color` persisted across scenarios.
+- **Feature 6 (Keyframe VLM Captions):**
+  - **Agent wrote:** `src/analyst/vlm.py` (keyframe-only selector + OpenAI/Gemini vision API caller with no-key template fallback), `frames.description_vlm` column + FTS5 indexing in `src/analyst/store.py` & `schemas.py`, `pipeline.py` gating, Frames-tab badge in `app/streamlit_app.py`, and `tests/test_feature6_vlm.py` (`61 passed`).
+  - **Kishan's direction:** Scoped API calls strictly to keyframes (`appeared`, alerts, periodic interval) with DB caching so deployment never calls the VLM.

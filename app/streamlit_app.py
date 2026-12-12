@@ -169,6 +169,7 @@ def _load_zones_safe() -> list[ZoneConfig]:
 def _get_all_frames(db_path: Path) -> list[dict[str, object]]:
     with sqlite3.connect(str(db_path)) as conn:
         conn.row_factory = sqlite3.Row
+        cols = {c["name"] for c in conn.execute("PRAGMA table_info(frames)").fetchall()}
         rows = conn.execute("SELECT * FROM frames ORDER BY frame_id ASC").fetchall()
     out: list[dict[str, object]] = []
     for r in rows:
@@ -181,6 +182,7 @@ def _get_all_frames(db_path: Path) -> list[dict[str, object]]:
                 "source": str(r["source"]),
                 "thumb_path": r["thumb_path"],
                 "description": str(r["description"]),
+                "description_vlm": r["description_vlm"] if "description_vlm" in cols else None,
             }
         )
     return out
@@ -664,6 +666,8 @@ def main() -> None:
                 rendered = _render_frame_overlay(cur_frame, dets, zones, thumb, show_zones=show_zones, show_boxes=show_boxes)
                 st.image(rendered, use_container_width=True)
                 st.caption(f"**Scene Description:** {cur_frame['description']}")
+                if flags.vlm_captions and cur_frame.get("description_vlm"):
+                    st.info(f"🧠 **Keyframe VLM Caption:** {cur_frame['description_vlm']}")
 
             with right_col:
                 tel: dict[str, object] = cur_frame["telemetry"]  # type: ignore[assignment]

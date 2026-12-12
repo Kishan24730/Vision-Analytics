@@ -14,6 +14,7 @@ from analyst.features import FeatureFlags, load_features
 from analyst.rules import RuleEngine
 from analyst.schemas import Alert, Detection, Event, Frame
 from analyst.store import AnalystStore
+from analyst.vlm import enrich_keyframes_vlm
 
 
 class FrameAdapter(Protocol):
@@ -83,6 +84,8 @@ def run(
     if flags.alert_evidence:
         populate_alert_evidence(store.db_path)
         all_alerts = store.alerts()
+    if flags.vlm_captions:
+        enrich_keyframes_vlm(store, root_dir=Path(__file__).resolve().parents[2])
     return {
         "frames_processed": frames_processed,
         "events": all_events,
