@@ -118,6 +118,9 @@ def _build_env(python_exe: Path) -> dict[str, str]:
     existing = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = f"{src_path}{os.pathsep}{existing}" if existing else src_path
     env["CUDA_VISIBLE_DEVICES"] = ""
+    cache_dir = ROOT_DIR / ".cache" / "ultralytics"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    env.setdefault("YOLO_CONFIG_DIR", str(cache_dir))
     venv_bin = str(python_exe.parent)
     env["PATH"] = f"{venv_bin}{os.pathsep}{env.get('PATH', '')}"
     return env

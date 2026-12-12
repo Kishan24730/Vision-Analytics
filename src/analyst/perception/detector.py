@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Final
 
 import numpy as np
+
+os.environ.setdefault(
+    "YOLO_CONFIG_DIR",
+    str(Path(__file__).resolve().parents[3] / ".cache" / "ultralytics"),
+)
 from ultralytics import YOLO
 
 from analyst.schemas import Detection, ObjectClass
