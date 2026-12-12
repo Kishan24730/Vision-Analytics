@@ -33,9 +33,12 @@ class RuleEngine:
         self,
         rules_path: str | Path,
         zones_path: str | Path | None = None,
+        *,
+        include_trace: bool = False,
     ) -> None:
         raw = yaml.safe_load(Path(rules_path).read_text(encoding="utf-8")) or {}
         self.settings: dict[str, object] = raw.get("settings", {})
+        self.include_trace = include_trace
         self._rules: dict[str, dict[str, object]] = {
             r["id"]: r for r in raw.get("rules", []) if r.get("enabled", True)
         }
@@ -80,6 +83,8 @@ class RuleEngine:
         message: str,
         frame_id: int,
         recommendation: str,
+        rule_trace: str | None = None,
+        why_it_matters: str | None = None,
     ) -> Alert:
         return Alert(
             alert_id=self._next_alert_id(),
@@ -91,6 +96,8 @@ class RuleEngine:
             message=message,
             frame_ids=[frame_id],
             recommendation=recommendation.format(zone=zone),
+            rule_trace=rule_trace if self.include_trace else None,
+            why_it_matters=why_it_matters if self.include_trace else None,
         )
 
     def evaluate(
@@ -113,11 +120,9 @@ class RuleEngine:
             if det.cls == "person" and "NIGHT_PERSON" in self._rules:
                 rule = self._rules["NIGHT_PERSON"]
                 params: dict = rule.get("params", {})  # type: ignore[assignment]
-                if in_hour_window(
-                    frame.ts.hour,
-                    int(params["start_hour"]),
-                    int(params["end_hour"]),
-                ):
+                start_h = int(params["start_hour"])
+                end_h = int(params["end_hour"])
+                if in_hour_window(frame.ts.hour, start_h, end_h):
                     sev: AlertSeverity = rule["severity"]  # type: ignore[assignment]
                     if self._can_fire("NIGHT_PERSON", det.track_id, zone, frame.ts, sev, float(params["cooldown_sec"])):
                         alerts.append(
@@ -130,6 +135,8 @@ class RuleEngine:
                                 message=format_alert_message("person", "detected at night", zone, frame.ts),
                                 frame_id=frame.frame_id,
                                 recommendation=str(rule["recommendation"]),
+                                rule_trace=f"person hour {frame.ts.hour:02d} in [{start_h:02d}:00-{end_h:02d}:00], {zone}, {frame.ts.strftime('%H:%M')}",
+                                why_it_matters="After-hours foot traffic on site requires verification against patrol rosters.",
                             )
                         )
 
@@ -138,9 +145,14 @@ class RuleEngine:
                 rule = self._rules["LOITERING"]
                 params = rule.get("params", {})  # type: ignore[assignment]
                 dwell_thr = float(params["dwell_threshold_sec"])
-                in_dwell = det.track_id in dwell_events_by_track
-                if not in_dwell and state is not None and state.current_zone == zone:
-                    in_dwell = (frame.ts - state.zone_entered_at).total_seconds() >= dwell_thr
+                measured_dwell = (
+                    (frame.ts - state.zone_entered_at).total_seconds()
+                    if state is not None and state.current_zone == zone
+                    else dwell_thr
+                )
+                in_dwell = det.track_id in dwell_events_by_track or (
+                    state is not None and state.current_zone == zone and measured_dwell >= dwell_thr
+                )
                 if in_dwell:
                     is_night = in_hour_window(
                         frame.ts.hour,
@@ -161,6 +173,8 @@ class RuleEngine:
                                 message=format_alert_message("person", "loitering", zone, frame.ts),
                                 frame_id=frame.frame_id,
                                 recommendation=str(rule["recommendation"]),
+                                rule_trace=f"dwell {measured_dwell:.0f} s >= {dwell_thr:.0f} s, {zone}, {frame.ts.strftime('%H:%M')}",
+                                why_it_matters=f"Prolonged stationary presence at {zone} elevates tailgating and intrusion risk.",
                             )
                         )
 
@@ -182,6 +196,8 @@ class RuleEngine:
                             message=format_alert_message(det.cls, "in restricted zone", zone, frame.ts),
                             frame_id=frame.frame_id,
                             recommendation=str(rule["recommendation"]),
+                            rule_trace=f"{det.cls} conf={det.conf:.2f} in restricted {zone}, {frame.ts.strftime('%H:%M')}",
+                            why_it_matters=f"Zone '{zone}' is access-controlled during restricted hours.",
                         )
                     )
 
@@ -207,6 +223,8 @@ class RuleEngine:
                                 message=format_alert_message(det.cls, "revisited", zone, frame.ts),
                                 frame_id=frame.frame_id,
                                 recommendation=str(rule["recommendation"]),
+                                rule_trace=f"visits {state.visit_count} >= {min_visits}, {zone}, {frame.ts.strftime('%H:%M')}",
+                                why_it_matters="Repeated vehicle re-entries in one patrol window may indicate perimeter probing.",
                             )
                         )
 
@@ -220,9 +238,11 @@ class RuleEngine:
             high_thr = float(params["high_threshold_pct"])
             batt = frame.telemetry.battery_pct
             if batt < med_thr:
+                is_crit = batt < high_thr
                 sev = (
-                    rule["critical_severity"] if batt < high_thr else rule["severity"]  # type: ignore[assignment]
+                    rule["critical_severity"] if is_crit else rule["severity"]  # type: ignore[assignment]
                 )
+                thr_used = high_thr if is_crit else med_thr
                 if self._can_fire("LOW_BATTERY", None, tel_zone, frame.ts, sev, float(params["cooldown_sec"])):
                     alerts.append(
                         self._make_alert(
@@ -234,6 +254,8 @@ class RuleEngine:
                             message=format_alert_message("drone", f"low battery ({batt:.0f}%)", tel_zone, frame.ts),
                             frame_id=frame.frame_id,
                             recommendation=str(rule["recommendation"]),
+                            rule_trace=f"battery {batt:.1f}% < {thr_used:.0f}%, {tel_zone}, {frame.ts.strftime('%H:%M')}",
+                            why_it_matters="Insufficient reserve battery risks mid-air power loss before reaching dock.",
                         )
                     )
 
@@ -257,6 +279,8 @@ class RuleEngine:
                             message=format_alert_message("drone", f"altitude breach ({alt:.0f}m)", tel_zone, frame.ts),
                             frame_id=frame.frame_id,
                             recommendation=str(rule["recommendation"]),
+                            rule_trace=f"altitude {alt:.1f} m outside [{min_alt:.0f}, {max_alt:.0f}] m, {tel_zone}, {frame.ts.strftime('%H:%M')}",
+                            why_it_matters="Departing patrol altitude corridor creates obstacle clearance or airspace violations.",
                         )
                     )
 

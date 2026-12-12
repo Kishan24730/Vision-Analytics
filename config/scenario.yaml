@@ -3,3 +3,14 @@ video: "data/video/clip.mp4"
 stride_fps: 5
 zones_config: "config/zones.yaml"
 thumbs_dir: "data/thumbs"
+
+telemetry:
+  start_battery_pct: 68.0
+  drain_per_min: 32.0
+  faults:
+    - kind: low_battery
+      at_t: 65.0
+      value: 15.0
+    - kind: low_battery
+      at_t: 78.0
+      value: 8.0

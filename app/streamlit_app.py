@@ -13,18 +13,26 @@ _SRC_DIR = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 import yaml
 from PIL import Image, ImageDraw
 
 from analyst.agent import answer_question, summarize_video
+from analyst.features import load_features
+from analyst.hud import battery_color_rgb, extract_battery_series
 from analyst.perception.zones import ZoneConfig, is_zone_restricted, load_zones
 from analyst.store import AnalystStore
+from analyst.zonemap import extract_zone_map_data, render_zone_map_image
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 ZONES_PATH = ROOT_DIR / "config" / "zones.yaml"
+HUD_VIDEO = ROOT_DIR / "data" / "video" / "hud_patrol.mp4"
 WALKTHROUGH_VIDEO = ROOT_DIR / "data" / "video" / "walkthrough.mp4"
+EVAL_RESULTS_MD = ROOT_DIR / "eval" / "results.md"
+EVAL_METRICS_JSON = ROOT_DIR / "eval" / "metrics.json"
+EVAL_LABELS_CSV = ROOT_DIR / "eval" / "labels.csv"
 
 SCENARIOS: dict[str, Path] = {
     "Real Night Patrol (Cork Terminal)": ROOT_DIR / "data" / "analyst.db",
@@ -161,6 +169,7 @@ def _load_zones_safe() -> list[ZoneConfig]:
 def _get_all_frames(db_path: Path) -> list[dict[str, object]]:
     with sqlite3.connect(str(db_path)) as conn:
         conn.row_factory = sqlite3.Row
+        cols = {c["name"] for c in conn.execute("PRAGMA table_info(frames)").fetchall()}
         rows = conn.execute("SELECT * FROM frames ORDER BY frame_id ASC").fetchall()
     out: list[dict[str, object]] = []
     for r in rows:
@@ -173,6 +182,7 @@ def _get_all_frames(db_path: Path) -> list[dict[str, object]]:
                 "source": str(r["source"]),
                 "thumb_path": r["thumb_path"],
                 "description": str(r["description"]),
+                "description_vlm": r["description_vlm"] if "description_vlm" in cols else None,
             }
         )
     return out
@@ -293,11 +303,18 @@ def main() -> None:
             f"**Reasoning Engine:** {'🟢 LLM API Connected' if llm_ready else '🔵 Deterministic Fallback (No Key)'}"
         )
 
+    flags = load_features()
     store = AnalystStore(db_path)
     stats = store.summary_stats()
     zones = _load_zones_safe()
     frames = _get_all_frames(db_path)
     summary_text = summarize_video(store, use_llm=True)
+
+    max_pos = max(0, len(frames) - 1)
+    if "timeline_pos" not in st.session_state:
+        st.session_state["timeline_pos"] = 0
+    elif int(st.session_state["timeline_pos"]) > max_pos:
+        st.session_state["timeline_pos"] = 0
 
     with st.sidebar:
         st.markdown(f"**Patrol Duration:** `{stats['duration_sec']} s`")
@@ -362,9 +379,130 @@ def main() -> None:
             unsafe_allow_html=True,
         )
 
-    tab_alerts, tab_events, tab_frames, tab_ask = st.tabs(
-        ["🚨 Alerts", "📜 Event Log", "🎞️ Frames & Telemetry", "💬 Ask Analyst"]
-    )
+    tab_names = []
+    if flags.battery_hud:
+        tab_names.append("📡 Live view")
+    if flags.zone_map:
+        tab_names.append("🗺️ Zone Map")
+    tab_names.extend(["🚨 Alerts", "📜 Event Log", "🎞️ Frames & Telemetry", "💬 Ask Analyst"])
+    if flags.evaluation_tab:
+        tab_names.append("📊 Evaluation")
+    tabs = st.tabs(tab_names)
+    tab_idx = 0
+    if flags.battery_hud:
+        tab_live = tabs[tab_idx]
+        tab_idx += 1
+        with tab_live:
+            st.markdown("### 📡 Annotated Patrol Feed & Battery Telemetry")
+            live_left, live_right = st.columns([3, 2])
+            with live_left:
+                if selected_name.startswith("Real Night Patrol") and HUD_VIDEO.exists():
+                    st.video(str(HUD_VIDEO))
+                    st.caption(
+                        "Annotated H.264 feed with live REC HUD, simulated clock, battery gauge, "
+                        "tracked bounding boxes, zones, and 2 s alert flash banners."
+                    )
+                elif selected_name.startswith("Real Night Patrol") and WALKTHROUGH_VIDEO.exists():
+                    st.video(str(WALKTHROUGH_VIDEO))
+                else:
+                    st.info("HUD MP4 is generated for the recorded patrol video (`Real Night Patrol`). Showing synced telemetry below.")
+
+            with live_right:
+                batt_series, batt_markers = extract_battery_series(db_path)
+                if not batt_series:
+                    st.info("No telemetry points in this database.")
+                else:
+                    df_batt = pd.DataFrame(batt_series)
+                    cur_pos = min(int(st.session_state.get("timeline_pos", 0)), len(df_batt) - 1)
+                    cur_row = df_batt.iloc[cur_pos]
+                    col_name, _ = battery_color_rgb(float(cur_row["battery_pct"]))
+                    pill_col = {"green": "#22C55E", "amber": "#F59E0B", "red": "#EF4444"}.get(col_name, "#38BDF8")
+                    st.markdown(
+                        f"**Cursor:** Frame `{int(cur_row['frame_id'])}` (`t={cur_row['t_sec']:.1f}s`) · "
+                        f"<span style='color:{pill_col};font-weight:700;'>Battery {cur_row['battery_pct']:.1f}% ({col_name.upper()})</span>",
+                        unsafe_allow_html=True,
+                    )
+                    base = alt.Chart(df_batt).encode(
+                        x=alt.X("t_sec:Q", title="Elapsed Patrol Time (s)"),
+                        y=alt.Y("battery_pct:Q", title="Battery (%)", scale=alt.Scale(domain=[0, 100])),
+                        tooltip=["frame_id:Q", "t_sec:Q", "battery_pct:Q", "zone:N"],
+                    )
+                    line = base.mark_line(color="#38BDF8", strokeWidth=2.5)
+                    pts = base.mark_circle(size=24).encode(
+                        color=alt.Color(
+                            "color:N",
+                            scale=alt.Scale(
+                                domain=["green", "amber", "red"],
+                                range=["#22C55E", "#F59E0B", "#EF4444"],
+                            ),
+                            legend=None,
+                        )
+                    )
+                    cursor_df = pd.DataFrame([{"t_sec": float(cur_row["t_sec"]), "battery_pct": float(cur_row["battery_pct"])}])
+                    cursor_rule = alt.Chart(cursor_df).mark_rule(color="#F8FAFC", strokeDash=[4, 4], strokeWidth=2).encode(x="t_sec:Q")
+                    cursor_dot = alt.Chart(cursor_df).mark_point(color="#F8FAFC", size=110, filled=True).encode(x="t_sec:Q", y="battery_pct:Q")
+                    layers = [line, pts, cursor_rule, cursor_dot]
+                    if batt_markers:
+                        df_mark = pd.DataFrame(batt_markers)
+                        marker_pts = alt.Chart(df_mark).mark_point(
+                            shape="triangle-down", size=160, color="#EF4444", filled=True
+                        ).encode(
+                            x="t_sec:Q",
+                            y="battery_pct:Q",
+                            tooltip=["severity:N", "t_sec:Q", "battery_pct:Q", "message:N"],
+                        )
+                        layers.append(marker_pts)
+                    st.altair_chart(alt.layer(*layers).properties(height=300), use_container_width=True)
+                    if batt_markers:
+                        st.markdown("**LOW_BATTERY Triggers:**")
+                        for m in batt_markers:
+                            st.caption(f"🔴 {m['severity']} at t={m['t_sec']:.1f}s (Frame #{m['frame_id']}): {m['message']}")
+
+    if flags.zone_map:
+        tab_map = tabs[tab_idx]
+        tab_idx += 1
+        with tab_map:
+            st.markdown("### 🗺️ 2D Site Plan, Zone Polygons & Drone Flight Path")
+            map_data = extract_zone_map_data(db_path, ZONES_PATH)
+            path_pts = map_data["path_points"]
+            pins = map_data["alert_pins"]
+            if not path_pts:
+                st.info("No telemetry points available for this scenario.")
+            else:
+                def _sync_map_cursor() -> None:
+                    st.session_state["timeline_pos"] = int(st.session_state["map_cursor"])
+
+                cur_map_pos = min(int(st.session_state.get("timeline_pos", 0)), len(path_pts) - 1)
+                m_pos = st.slider(
+                    "Drone Position Along Patrol Path",
+                    min_value=0,
+                    max_value=len(path_pts) - 1,
+                    value=cur_map_pos,
+                    format="Frame %d",
+                    key="map_cursor",
+                    on_change=_sync_map_cursor,
+                )
+                m_left, m_right = st.columns([3, 2])
+                with m_left:
+                    map_img = render_zone_map_image(map_data, cursor_idx=m_pos)
+                    st.image(map_img, use_container_width=True, caption="2D Normalized Site Plan (No Map Tiles) · Polygons + Telemetry Path + Alert Pins + Active UAV Marker")
+                with m_right:
+                    pt = path_pts[m_pos]
+                    st.metric("Active UAV Zone", str(pt["zone"]).upper())
+                    c_a, c_b = st.columns(2)
+                    c_a.metric("Altitude", f"{pt['alt_m']:.1f} m")
+                    c_b.metric("Battery", f"{pt['battery_pct']:.1f}%")
+                    st.markdown(f"**Telemetry Points:** `{len(path_pts)}` · **Zone Alert Pins:** `{len(pins)}`")
+                    if pins:
+                        st.markdown("**Pinned Zone Alerts:**")
+                        for pin in pins[:10]:
+                            st.caption(f"{'🔴' if pin['severity']=='HIGH' else '🟠' if pin['severity']=='MEDIUM' else '🔵'} [{pin['severity']}] {pin['rule_id']} @{pin['zone']}: {pin['message']}")
+
+    if flags.evaluation_tab:
+        tab_alerts, tab_events, tab_frames, tab_ask, tab_eval = tabs[tab_idx:]
+    else:
+        tab_alerts, tab_events, tab_frames, tab_ask = tabs[tab_idx:]
+        tab_eval = None
 
     # --- TAB 1: ALERTS ---
     with tab_alerts:
@@ -394,30 +532,69 @@ def main() -> None:
             frame_idx_map = {f["frame_id"]: i for i, f in enumerate(frames)}
             for a in filtered_alerts:
                 col = SEVERITY_COLORS.get(a.severity, "#38BDF8")
+                llm_sev_pill = ""
+                if flags.llm_severity and (a.rule_severity or a.llm_severity):
+                    r_sev = a.rule_severity or a.severity
+                    l_sev = a.llm_severity or r_sev
+                    l_col = SEVERITY_COLORS.get(l_sev, "#38BDF8")
+                    llm_sev_pill = (
+                        f'<span class="pill" style="background:{l_col}22;color:{l_col};border:1px dashed {l_col};">'
+                        f'LLM: {l_sev} (Rule: {r_sev})</span>'
+                    )
+                rec_line = a.recommendation
+                if flags.llm_severity and a.llm_recommendation and a.llm_recommendation != a.recommendation:
+                    rec_line = f"{a.llm_recommendation} (Rule default: {a.recommendation})"
+                trace_html = ""
+                if flags.alert_evidence and a.rule_trace:
+                    trace_html += (
+                        f'<div style="font-size:0.82rem;color:#93C5FD;margin-top:0.35rem;">'
+                        f'📐 <strong>Rule Trace:</strong> <code>{a.rule_trace}</code></div>'
+                    )
+                if flags.alert_evidence and a.why_it_matters:
+                    trace_html += (
+                        f'<div style="font-size:0.82rem;color:#94A3B8;margin-top:0.2rem;">'
+                        f'🎯 <strong>Why it matters:</strong> {a.why_it_matters}</div>'
+                    )
                 st.markdown(
                     f"""
                     <div class="alert-card" style="border-left-color:{col};">
                         <div>
                             <span class="pill" style="background:{col}22;color:{col};border:1px solid {col};">{a.severity}</span>
+                            {llm_sev_pill}
                             <span class="pill" style="background:#1E293B;color:#CBD5E1;">{a.rule_id}</span>
                             <span class="pill" style="background:#1E293B;color:#38BDF8;">@{a.zone}</span>
                             <span style="color:#94A3B8;font-size:0.82rem;">{a.ts.strftime('%Y-%m-%d %H:%M:%S')}</span>
                         </div>
                         <div style="font-size:1.0rem;font-weight:600;color:#F8FAFC;margin-top:0.45rem;">{a.message}</div>
-                        <div style="font-size:0.86rem;color:#CBD5E1;margin-top:0.3rem;">💡 <strong>Recommendation:</strong> {a.recommendation}</div>
+                        <div style="font-size:0.86rem;color:#CBD5E1;margin-top:0.3rem;">💡 <strong>Recommendation:</strong> {rec_line}</div>
+                        {trace_html}
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
-                if a.frame_ids and a.frame_ids[0] in frame_idx_map:
-                    fid = a.frame_ids[0]
-                    fpos = frame_idx_map[fid]
-                    thumb = _find_nearest_thumb(frames, fpos)
-                    if thumb is not None:
-                        with st.expander(f"Inspect Frame #{fid} ({a.rule_id})"):
-                            dets = _get_frame_detections(db_path, fid)
-                            overlay = _render_frame_overlay(frames[fpos], dets, zones, thumb)
-                            st.image(overlay, use_container_width=True)
+                ev_fids = (a.evidence_frame_ids if (flags.alert_evidence and a.evidence_frame_ids) else a.frame_ids)[:3]
+                valid_fids = [fid for fid in ev_fids if fid in frame_idx_map]
+                if valid_fids:
+                    exp_title = (
+                        f"🔍 Evidence & Reasoning Trace ({len(valid_fids)} frame{'s' if len(valid_fids) > 1 else ''}: {a.rule_id})"
+                        if flags.alert_evidence
+                        else f"Inspect Frame #{valid_fids[0]} ({a.rule_id})"
+                    )
+                    with st.expander(exp_title):
+                        if flags.alert_evidence and a.rule_trace:
+                            st.info(f"**Rule Values:** `{a.rule_trace}`  \n**Why it matters:** {a.why_it_matters or ''}")
+                        labels = ["First", "Peak", "Last"] if len(valid_fids) == 3 else ["First", "Latest"] if len(valid_fids) == 2 else ["Trigger"]
+                        cols_ev = st.columns(len(valid_fids))
+                        for idx_c, (efid, lbl_ev) in enumerate(zip(valid_fids, labels)):
+                            fpos = frame_idx_map[efid]
+                            thumb = _find_nearest_thumb(frames, fpos)
+                            with cols_ev[idx_c]:
+                                if thumb is not None:
+                                    dets = _get_frame_detections(db_path, efid)
+                                    overlay = _render_frame_overlay(frames[fpos], dets, zones, thumb)
+                                    st.image(overlay, use_container_width=True, caption=f"{lbl_ev} · Frame #{efid} ({frames[fpos]['ts'].strftime('%H:%M:%S')})")
+                                else:
+                                    st.caption(f"{lbl_ev} · Frame #{efid} (no image)")
 
     # --- TAB 2: EVENT LOG ---
     with tab_events:
@@ -487,9 +664,9 @@ def main() -> None:
                 pos = st.slider(
                     "Timeline Frame",
                     min_value=0,
-                    max_value=max(0, len(frames) - 1),
-                    value=0,
+                    max_value=max_pos,
                     format="Frame %d",
+                    key="timeline_pos",
                 )
 
             cur_frame = frames[pos]
@@ -502,6 +679,8 @@ def main() -> None:
                 rendered = _render_frame_overlay(cur_frame, dets, zones, thumb, show_zones=show_zones, show_boxes=show_boxes)
                 st.image(rendered, use_container_width=True)
                 st.caption(f"**Scene Description:** {cur_frame['description']}")
+                if flags.vlm_captions and cur_frame.get("description_vlm"):
+                    st.info(f"🧠 **Keyframe VLM Caption:** {cur_frame['description_vlm']}")
 
             with right_col:
                 tel: dict[str, object] = cur_frame["telemetry"]  # type: ignore[assignment]
@@ -564,6 +743,58 @@ def main() -> None:
                 if item["data"]:
                     with st.expander("View Grounded Tool Evidence"):
                         st.json(item["data"][:10] if isinstance(item["data"], list) else item["data"])
+
+    if tab_eval is not None:
+        with tab_eval:
+            st.markdown("### 📊 Measured Evaluation (Hand-Labeled Ground Truth)")
+            if EVAL_METRICS_JSON.exists():
+                metrics = json.loads(EVAL_METRICS_JSON.read_text(encoding="utf-8"))
+                base_m = metrics["baseline"]
+                up_m = metrics["upgrade"]
+                c1, c2, c3, c4 = st.columns(4)
+                c1.metric(
+                    "Det Recall",
+                    f"{up_m['overall_detection']['recall']:.3f}",
+                    delta=f"{up_m['overall_detection']['recall'] - base_m['overall_detection']['recall']:+.3f}",
+                )
+                c2.metric(
+                    "Det Precision",
+                    f"{up_m['overall_detection']['precision']:.3f}",
+                    delta=f"{up_m['overall_detection']['precision'] - base_m['overall_detection']['precision']:+.3f}",
+                )
+                c3.metric(
+                    "Alert Recall",
+                    f"{up_m['alerts']['recall']:.3f}",
+                    delta=f"{up_m['alerts']['recall'] - base_m['alerts']['recall']:+.3f}",
+                )
+                c4.metric(
+                    "Upgrade CPU Latency",
+                    f"{up_m['ms_per_frame']:.1f} ms/f",
+                    delta=f"{up_m['ms_per_frame'] - base_m['ms_per_frame']:+.1f} ms/f",
+                    delta_color="inverse",
+                )
+                if EVAL_RESULTS_MD.exists():
+                    st.markdown(EVAL_RESULTS_MD.read_text(encoding="utf-8"))
+            elif EVAL_RESULTS_MD.exists():
+                st.markdown(EVAL_RESULTS_MD.read_text(encoding="utf-8"))
+            else:
+                labels_status = "found" if EVAL_LABELS_CSV.exists() else "not found"
+                st.warning(
+                    f"No evaluation results generated yet (`eval/labels.csv` is {labels_status}). "
+                    "Labels are never fabricated automatically."
+                )
+                st.markdown(
+                    """
+                    To generate measured per-class precision/recall & CPU latency deltas:
+                    1. Hand-label ~50 frames in `eval/labels.csv` with columns:
+                       `frame_id,cls,x1,y1,x2,y2,expected_alert_rule`
+                    2. Run offline:
+                       ```bash
+                       python scripts/eval.py --labels eval/labels.csv --upgrade sahi
+                       ```
+                    3. Refresh this dashboard to inspect `eval/results.md` and `eval/metrics.json`.
+                    """
+                )
 
 
 if __name__ == "__main__":

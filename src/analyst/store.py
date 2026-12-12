@@ -39,7 +39,8 @@ class AnalystStore:
                     telemetry_json TEXT NOT NULL,
                     source TEXT NOT NULL,
                     thumb_path TEXT,
-                    description TEXT NOT NULL
+                    description TEXT NOT NULL,
+                    description_vlm TEXT
                 );
 
                 CREATE TABLE IF NOT EXISTS detections (
@@ -75,7 +76,13 @@ class AnalystStore:
                     track_id INTEGER,
                     message TEXT NOT NULL,
                     frame_ids_json TEXT NOT NULL,
-                    recommendation TEXT NOT NULL
+                    recommendation TEXT NOT NULL,
+                    evidence_frame_ids_json TEXT,
+                    rule_trace TEXT,
+                    why_it_matters TEXT,
+                    rule_severity TEXT,
+                    llm_severity TEXT,
+                    llm_recommendation TEXT
                 );
 
                 CREATE TABLE IF NOT EXISTS tracks (
@@ -94,9 +101,19 @@ class AnalystStore:
                     value TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS vehicle_signatures (
+                    signature TEXT PRIMARY KEY,
+                    cls TEXT NOT NULL,
+                    color TEXT,
+                    first_seen TEXT NOT NULL,
+                    last_seen TEXT NOT NULL,
+                    sighting_count INTEGER NOT NULL
+                );
+
                 CREATE VIRTUAL TABLE IF NOT EXISTS frames_fts USING fts5(
                     frame_id UNINDEXED,
-                    description
+                    description,
+                    description_vlm
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_frames_ts ON frames(ts);
@@ -109,6 +126,32 @@ class AnalystStore:
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(detections)").fetchall()}
             if "rgb_json" not in cols:
                 conn.execute("ALTER TABLE detections ADD COLUMN rgb_json TEXT")
+            frame_cols = {r["name"] for r in conn.execute("PRAGMA table_info(frames)").fetchall()}
+            if "description_vlm" not in frame_cols:
+                conn.execute("ALTER TABLE frames ADD COLUMN description_vlm TEXT")
+            fts_cols = {r["name"] for r in conn.execute("PRAGMA table_info(frames_fts)").fetchall()}
+            if "description_vlm" not in fts_cols:
+                conn.execute("DROP TABLE frames_fts")
+                conn.execute(
+                    "CREATE VIRTUAL TABLE frames_fts USING fts5(frame_id UNINDEXED, description, description_vlm)"
+                )
+                conn.execute(
+                    "INSERT INTO frames_fts (frame_id, description, description_vlm) "
+                    "SELECT frame_id, description, COALESCE(description_vlm, '') FROM frames"
+                )
+            alert_cols = {r["name"] for r in conn.execute("PRAGMA table_info(alerts)").fetchall()}
+            if "evidence_frame_ids_json" not in alert_cols:
+                conn.execute("ALTER TABLE alerts ADD COLUMN evidence_frame_ids_json TEXT")
+            if "rule_trace" not in alert_cols:
+                conn.execute("ALTER TABLE alerts ADD COLUMN rule_trace TEXT")
+            if "why_it_matters" not in alert_cols:
+                conn.execute("ALTER TABLE alerts ADD COLUMN why_it_matters TEXT")
+            if "rule_severity" not in alert_cols:
+                conn.execute("ALTER TABLE alerts ADD COLUMN rule_severity TEXT")
+            if "llm_severity" not in alert_cols:
+                conn.execute("ALTER TABLE alerts ADD COLUMN llm_severity TEXT")
+            if "llm_recommendation" not in alert_cols:
+                conn.execute("ALTER TABLE alerts ADD COLUMN llm_recommendation TEXT")
 
     def clear(self) -> None:
         """Delete all rows across tables for clean idempotent rebuilds."""
@@ -137,8 +180,8 @@ class AnalystStore:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO frames
-                (frame_id, ts, t_sec, telemetry_json, source, thumb_path, description)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                (frame_id, ts, t_sec, telemetry_json, source, thumb_path, description, description_vlm)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     frame.frame_id,
@@ -148,12 +191,13 @@ class AnalystStore:
                     frame.source,
                     frame.thumb_path,
                     frame.description,
+                    frame.description_vlm,
                 ),
             )
             conn.execute("DELETE FROM frames_fts WHERE frame_id = ?", (frame.frame_id,))
             conn.execute(
-                "INSERT INTO frames_fts (frame_id, description) VALUES (?, ?)",
-                (frame.frame_id, frame.description),
+                "INSERT INTO frames_fts (frame_id, description, description_vlm) VALUES (?, ?, ?)",
+                (frame.frame_id, frame.description, frame.description_vlm or ""),
             )
 
             conn.execute("DELETE FROM detections WHERE frame_id = ?", (frame.frame_id,))
@@ -202,8 +246,9 @@ class AnalystStore:
             conn.executemany(
                 """
                 INSERT OR REPLACE INTO alerts
-                (alert_id, ts, rule_id, severity, zone, track_id, message, frame_ids_json, recommendation)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (alert_id, ts, rule_id, severity, zone, track_id, message, frame_ids_json, recommendation,
+                 evidence_frame_ids_json, rule_trace, why_it_matters, rule_severity, llm_severity, llm_recommendation)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -216,6 +261,12 @@ class AnalystStore:
                         a.message,
                         json.dumps(a.frame_ids),
                         a.recommendation,
+                        json.dumps(a.evidence_frame_ids) if a.evidence_frame_ids else None,
+                        a.rule_trace,
+                        a.why_it_matters,
+                        a.rule_severity,
+                        a.llm_severity,
+                        a.llm_recommendation,
                     )
                     for a in alerts
                 ],
@@ -245,6 +296,74 @@ class AnalystStore:
                 ],
             )
 
+    def record_vehicle_sighting(
+        self,
+        signature: str,
+        cls: str,
+        color: str | None,
+        ts: datetime,
+    ) -> tuple[bool, int]:
+        """Insert or update persistent vehicle signature across scenarios. Returns `(is_new, count)`."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT sighting_count FROM vehicle_signatures WHERE signature = ?",
+                (signature,),
+            ).fetchone()
+            if row is None:
+                conn.execute(
+                    """
+                    INSERT INTO vehicle_signatures (signature, cls, color, first_seen, last_seen, sighting_count)
+                    VALUES (?, ?, ?, ?, ?, 1)
+                    """,
+                    (signature, cls, color, ts.isoformat(), ts.isoformat()),
+                )
+                return True, 1
+            new_count = int(row["sighting_count"]) + 1
+            conn.execute(
+                "UPDATE vehicle_signatures SET last_seen = ?, sighting_count = ? WHERE signature = ?",
+                (ts.isoformat(), new_count, signature),
+            )
+            return False, new_count
+
+    def list_vehicle_signatures(self) -> list[dict[str, object]]:
+        """Return persistent known vehicle signatures stored in the DB."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM vehicle_signatures ORDER BY sighting_count DESC, first_seen ASC"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def update_frame_vlm_caption(self, frame_id: int, caption: str) -> None:
+        """Cache VLM caption on `frames.description_vlm` and refresh its FTS5 entry."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT description FROM frames WHERE frame_id = ?", (frame_id,)).fetchone()
+            if row is None:
+                return
+            conn.execute("UPDATE frames SET description_vlm = ? WHERE frame_id = ?", (caption, frame_id))
+            conn.execute("DELETE FROM frames_fts WHERE frame_id = ?", (frame_id,))
+            conn.execute(
+                "INSERT INTO frames_fts (frame_id, description, description_vlm) VALUES (?, ?, ?)",
+                (frame_id, str(row["description"]), caption),
+            )
+
+    def update_alert_llm_scoring(
+        self,
+        alert_id: str,
+        rule_severity: str,
+        llm_severity: str,
+        llm_recommendation: str,
+    ) -> None:
+        """Persist rule vs LLM severity scoring and tailored recommendation for an alert."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE alerts
+                SET rule_severity = ?, llm_severity = ?, llm_recommendation = ?
+                WHERE alert_id = ?
+                """,
+                (rule_severity, llm_severity, llm_recommendation, alert_id),
+            )
+
     def set_metadata(self, key: str, value: str) -> None:
         """Store a key-value metadata string (e.g., cached summary)."""
         with self._connect() as conn:
@@ -261,6 +380,7 @@ class AnalystStore:
 
     @staticmethod
     def _row_to_frame(row: sqlite3.Row) -> Frame:
+        keys = set(row.keys())
         return Frame(
             frame_id=int(row["frame_id"]),
             ts=datetime.fromisoformat(row["ts"]),
@@ -269,6 +389,7 @@ class AnalystStore:
             source=row["source"],
             thumb_path=row["thumb_path"],
             description=row["description"],
+            description_vlm=row["description_vlm"] if "description_vlm" in keys else None,
         )
 
     @staticmethod
@@ -302,6 +423,9 @@ class AnalystStore:
 
     @staticmethod
     def _row_to_alert(row: sqlite3.Row) -> Alert:
+        keys = set(row.keys())
+        raw_ev = row["evidence_frame_ids_json"] if "evidence_frame_ids_json" in keys else None
+        ev_ids = json.loads(raw_ev) if raw_ev else []
         return Alert(
             alert_id=row["alert_id"],
             ts=datetime.fromisoformat(row["ts"]),
@@ -312,6 +436,12 @@ class AnalystStore:
             message=row["message"],
             frame_ids=json.loads(row["frame_ids_json"]),
             recommendation=row["recommendation"],
+            evidence_frame_ids=[int(fid) for fid in ev_ids],
+            rule_trace=row["rule_trace"] if "rule_trace" in keys else None,
+            why_it_matters=row["why_it_matters"] if "why_it_matters" in keys else None,
+            rule_severity=row["rule_severity"] if "rule_severity" in keys else None,
+            llm_severity=row["llm_severity"] if "llm_severity" in keys else None,
+            llm_recommendation=row["llm_recommendation"] if "llm_recommendation" in keys else None,
         )
 
     def frames_between(self, t_start: datetime, t_end: datetime) -> list[Frame]:
@@ -356,10 +486,14 @@ class AnalystStore:
         cls: str,
         color: str | None = None,
         zone: str | None = None,
+        *,
+        include_familiarity: bool = False,
     ) -> list[Event]:
         """Return events filtered by object class, optional color, and optional zone."""
         sql = "SELECT * FROM events WHERE cls = ?"
         params: list[object] = [cls]
+        if not include_familiarity:
+            sql += " AND type NOT IN ('new_vehicle', 'known_vehicle')"
         if color is not None:
             sql += " AND color = ?"
             params.append(color)

@@ -9,7 +9,15 @@ from pydantic import BaseModel, Field, field_validator
 
 ObjectClass = Literal["person", "car", "truck", "bus", "motorcycle", "bicycle"]
 FrameSource = Literal["text", "video"]
-EventType = Literal["appeared", "entered_zone", "exited_zone", "dwell", "reappeared"]
+EventType = Literal[
+    "appeared",
+    "entered_zone",
+    "exited_zone",
+    "dwell",
+    "reappeared",
+    "new_vehicle",
+    "known_vehicle",
+]
 AlertSeverity = Literal["LOW", "MEDIUM", "HIGH"]
 
 
@@ -37,6 +45,7 @@ class Frame(BaseModel):
     source: FrameSource
     thumb_path: str | None = None
     description: str = ""
+    description_vlm: str | None = None
 
 
 class Detection(BaseModel):
@@ -100,3 +109,9 @@ class Alert(BaseModel):
     message: str
     frame_ids: list[int] = Field(default_factory=list)
     recommendation: str
+    evidence_frame_ids: list[int] = Field(default_factory=list)
+    rule_trace: str | None = None
+    why_it_matters: str | None = None
+    rule_severity: AlertSeverity | None = None
+    llm_severity: AlertSeverity | None = None
+    llm_recommendation: str | None = None
