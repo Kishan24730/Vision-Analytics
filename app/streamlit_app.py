@@ -24,6 +24,7 @@ from analyst.features import load_features
 from analyst.hud import battery_color_rgb, extract_battery_series
 from analyst.perception.zones import ZoneConfig, is_zone_restricted, load_zones
 from analyst.store import AnalystStore
+from analyst.zonemap import extract_zone_map_data, render_zone_map_image
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 ZONES_PATH = ROOT_DIR / "config" / "zones.yaml"
@@ -376,6 +377,8 @@ def main() -> None:
     tab_names = []
     if flags.battery_hud:
         tab_names.append("📡 Live view")
+    if flags.zone_map:
+        tab_names.append("🗺️ Zone Map")
     tab_names.extend(["🚨 Alerts", "📜 Event Log", "🎞️ Frames & Telemetry", "💬 Ask Analyst"])
     tabs = st.tabs(tab_names)
     tab_idx = 0
@@ -447,6 +450,46 @@ def main() -> None:
                         st.markdown("**LOW_BATTERY Triggers:**")
                         for m in batt_markers:
                             st.caption(f"🔴 {m['severity']} at t={m['t_sec']:.1f}s (Frame #{m['frame_id']}): {m['message']}")
+
+    if flags.zone_map:
+        tab_map = tabs[tab_idx]
+        tab_idx += 1
+        with tab_map:
+            st.markdown("### 🗺️ 2D Site Plan, Zone Polygons & Drone Flight Path")
+            map_data = extract_zone_map_data(db_path, ZONES_PATH)
+            path_pts = map_data["path_points"]
+            pins = map_data["alert_pins"]
+            if not path_pts:
+                st.info("No telemetry points available for this scenario.")
+            else:
+                def _sync_map_cursor() -> None:
+                    st.session_state["timeline_pos"] = int(st.session_state["map_cursor"])
+
+                cur_map_pos = min(int(st.session_state.get("timeline_pos", 0)), len(path_pts) - 1)
+                m_pos = st.slider(
+                    "Drone Position Along Patrol Path",
+                    min_value=0,
+                    max_value=len(path_pts) - 1,
+                    value=cur_map_pos,
+                    format="Frame %d",
+                    key="map_cursor",
+                    on_change=_sync_map_cursor,
+                )
+                m_left, m_right = st.columns([3, 2])
+                with m_left:
+                    map_img = render_zone_map_image(map_data, cursor_idx=m_pos)
+                    st.image(map_img, use_container_width=True, caption="2D Normalized Site Plan (No Map Tiles) · Polygons + Telemetry Path + Alert Pins + Active UAV Marker")
+                with m_right:
+                    pt = path_pts[m_pos]
+                    st.metric("Active UAV Zone", str(pt["zone"]).upper())
+                    c_a, c_b = st.columns(2)
+                    c_a.metric("Altitude", f"{pt['alt_m']:.1f} m")
+                    c_b.metric("Battery", f"{pt['battery_pct']:.1f}%")
+                    st.markdown(f"**Telemetry Points:** `{len(path_pts)}` · **Zone Alert Pins:** `{len(pins)}`")
+                    if pins:
+                        st.markdown("**Pinned Zone Alerts:**")
+                        for pin in pins[:10]:
+                            st.caption(f"{'🔴' if pin['severity']=='HIGH' else '🟠' if pin['severity']=='MEDIUM' else '🔵'} [{pin['severity']}] {pin['rule_id']} @{pin['zone']}: {pin['message']}")
 
     tab_alerts, tab_events, tab_frames, tab_ask = tabs[tab_idx:]
 

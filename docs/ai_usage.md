@@ -24,3 +24,6 @@ Transparent log of what the AI coding agent (Antigravity) generated vs. what Kis
 - **Feature 2 (Alert Evidence + Reasoning Trace):**
   - **Agent wrote:** `src/analyst/evidence.py` (post-pass `[first, peak, last]` evidence frame picker), extended `Alert` schema + `alerts` SQLite columns (`evidence_frame_ids_json`, `rule_trace`, `why_it_matters` via safe `ALTER TABLE` migration), `RuleEngine(include_trace=...)` exact measured-vs-threshold traces and rationale lines, expandable multi-thumbnail evidence cards in `app/streamlit_app.py`, and `tests/test_feature2_evidence.py` (`54 passed`).
   - **Kishan's direction:** Directed gating behind `alert_evidence` so flag-off remains identical to MVP.
+- **Feature 3 (Zone Map + Drone Path):**
+  - **Agent wrote:** `src/analyst/zonemap.py` (tile-free 2D normalized site plan from `config/zones.yaml`, projected telemetry path, zone-scoped alert pins, synced drone marker), `"🗺️ Zone Map"` tab in `app/streamlit_app.py`, and `tests/test_feature3_map.py` (`56 passed`).
+  - **Kishan's direction:** Requested telemetry-synced drone marker and no external map tiles.
