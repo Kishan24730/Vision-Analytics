@@ -114,7 +114,7 @@ def test_loitering_fires_after_threshold() -> None:
     tracker_long = EventTracker()
     engine_long = RuleEngine(RULES_PATH, ZONES_PATH)
     loiter_alerts_45 = []
-    for idx, t in enumerate([0, 15, 30, 45]):
+    for idx, t in enumerate(range(0, 50, 5)):
         frame = _make_frame(idx, start + timedelta(seconds=t), float(t), zone="main gate")
         det = _make_det(idx, track_id=10, cls="person", zone="main gate")
         events = tracker_long.process_frame(frame, [det])
@@ -127,7 +127,7 @@ def test_loitering_fires_after_threshold() -> None:
     tracker_short = EventTracker()
     engine_short = RuleEngine(RULES_PATH, ZONES_PATH)
     loiter_alerts_20 = []
-    for idx, t in enumerate([0, 10, 20]):
+    for idx, t in enumerate(range(0, 25, 5)):
         frame = _make_frame(idx, start + timedelta(seconds=t), float(t), zone="main gate")
         det = _make_det(idx, track_id=11, cls="person", zone="main gate")
         events = tracker_short.process_frame(frame, [det])

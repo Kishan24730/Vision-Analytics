@@ -132,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "command",
-        choices=["check", "test", "text", "dump", "app", "exec"],
+        choices=["check", "test", "text", "dump", "build", "app", "exec"],
         help="Target task to run after environment verification.",
     )
     parser.add_argument(
@@ -163,6 +163,8 @@ def main(argv: list[str] | None = None) -> int:
         cmd = [str(python_exe), "-m", "analyst.adapters.text_adapter", *target]
     elif parsed.command == "dump":
         cmd = [str(python_exe), "scripts/dump_video.py", *extra]
+    elif parsed.command == "build":
+        cmd = [str(python_exe), "scripts/build_index.py", *extra]
     elif parsed.command == "app":
         cmd = [str(python_exe), "-m", "streamlit", "run", "app/streamlit_app.py", *extra]
     else:

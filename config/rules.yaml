@@ -1,0 +1,58 @@
+settings:
+  dwell_threshold_sec: 30
+  lost_timeout_sec: 10
+
+rules:
+  - id: NIGHT_PERSON
+    enabled: true
+    severity: HIGH
+    params:
+      start_hour: 22
+      end_hour: 5
+      cooldown_sec: 120
+    recommendation: "Dispatch patrol to {zone}; review footage for after-hours foot traffic."
+
+  - id: LOITERING
+    enabled: true
+    severity: MEDIUM
+    night_severity: HIGH
+    params:
+      dwell_threshold_sec: 30
+      night_start_hour: 22
+      night_end_hour: 5
+      cooldown_sec: 120
+    recommendation: "Dispatch patrol to {zone}; review footage."
+
+  - id: RESTRICTED_ZONE
+    enabled: true
+    severity: HIGH
+    params:
+      cooldown_sec: 120
+    recommendation: "Alert site security: unauthorized presence in restricted {zone}."
+
+  - id: REPEAT_VEHICLE
+    enabled: true
+    severity: LOW
+    params:
+      min_visits: 2
+      cooldown_sec: 120
+    recommendation: "Verify recurring vehicle at {zone} against authorized visitor log."
+
+  - id: LOW_BATTERY
+    enabled: true
+    severity: MEDIUM
+    critical_severity: HIGH
+    params:
+      medium_threshold_pct: 20
+      high_threshold_pct: 10
+      cooldown_sec: 120
+    recommendation: "Initiate Return-to-Home (RTH) to dock for battery swap."
+
+  - id: ALTITUDE_BREACH
+    enabled: true
+    severity: MEDIUM
+    params:
+      min_alt_m: 10
+      max_alt_m: 120
+      cooldown_sec: 120
+    recommendation: "Command drone to return within 10-120 m operating altitude."

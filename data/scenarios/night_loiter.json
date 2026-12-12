@@ -21,21 +21,28 @@
       ]
     },
     {
-      "t": 195,
+      "t": 190,
       "zone": "main gate",
       "objects": [
         {"cls": "person", "track": 2}
       ]
     },
     {
-      "t": 215,
+      "t": 200,
       "zone": "main gate",
       "objects": [
         {"cls": "person", "track": 2}
       ]
     },
     {
-      "t": 225,
+      "t": 210,
+      "zone": "main gate",
+      "objects": [
+        {"cls": "person", "track": 2}
+      ]
+    },
+    {
+      "t": 220,
       "zone": "main gate",
       "objects": [
         {"cls": "person", "track": 2}
