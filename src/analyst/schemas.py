@@ -100,3 +100,6 @@ class Alert(BaseModel):
     message: str
     frame_ids: list[int] = Field(default_factory=list)
     recommendation: str
+    evidence_frame_ids: list[int] = Field(default_factory=list)
+    rule_trace: str | None = None
+    why_it_matters: str | None = None

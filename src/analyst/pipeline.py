@@ -8,6 +8,8 @@ from typing import Protocol
 import yaml
 
 from analyst.events import EventTracker
+from analyst.evidence import populate_alert_evidence
+from analyst.features import FeatureFlags, load_features
 from analyst.rules import RuleEngine
 from analyst.schemas import Alert, Detection, Event, Frame
 from analyst.store import AnalystStore
@@ -24,15 +26,24 @@ def run(
     store: AnalystStore,
     rules_path: str | Path = Path("config/rules.yaml"),
     zones_path: str | Path = Path("config/zones.yaml"),
+    features_path: str | Path | None = None,
+    features: FeatureFlags | None = None,
 ) -> dict[str, object]:
     """Run the full deterministic pipeline and persist results idempotently."""
+    flags = features if features is not None else (
+        load_features(features_path) if features_path is not None else load_features()
+    )
     raw_rules = yaml.safe_load(Path(rules_path).read_text(encoding="utf-8")) or {}
     settings = raw_rules.get("settings", {})
     dwell_thr = float(settings.get("dwell_threshold_sec", 30.0))
     lost_thr = float(settings.get("lost_timeout_sec", 10.0))
 
     tracker = EventTracker(dwell_threshold_sec=dwell_thr, lost_timeout_sec=lost_thr)
-    engine = RuleEngine(rules_path=rules_path, zones_path=zones_path)
+    engine = RuleEngine(
+        rules_path=rules_path,
+        zones_path=zones_path,
+        include_trace=flags.alert_evidence,
+    )
 
     store.clear()
 
@@ -51,6 +62,9 @@ def run(
         frames_processed += 1
 
     store.upsert_tracks(tracker.track_states())
+    if flags.alert_evidence:
+        populate_alert_evidence(store.db_path)
+        all_alerts = store.alerts()
     return {
         "frames_processed": frames_processed,
         "events": all_events,

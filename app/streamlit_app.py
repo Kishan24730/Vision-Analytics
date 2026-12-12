@@ -478,6 +478,17 @@ def main() -> None:
             frame_idx_map = {f["frame_id"]: i for i, f in enumerate(frames)}
             for a in filtered_alerts:
                 col = SEVERITY_COLORS.get(a.severity, "#38BDF8")
+                trace_html = ""
+                if flags.alert_evidence and a.rule_trace:
+                    trace_html += (
+                        f'<div style="font-size:0.82rem;color:#93C5FD;margin-top:0.35rem;">'
+                        f'📐 <strong>Rule Trace:</strong> <code>{a.rule_trace}</code></div>'
+                    )
+                if flags.alert_evidence and a.why_it_matters:
+                    trace_html += (
+                        f'<div style="font-size:0.82rem;color:#94A3B8;margin-top:0.2rem;">'
+                        f'🎯 <strong>Why it matters:</strong> {a.why_it_matters}</div>'
+                    )
                 st.markdown(
                     f"""
                     <div class="alert-card" style="border-left-color:{col};">
@@ -489,19 +500,34 @@ def main() -> None:
                         </div>
                         <div style="font-size:1.0rem;font-weight:600;color:#F8FAFC;margin-top:0.45rem;">{a.message}</div>
                         <div style="font-size:0.86rem;color:#CBD5E1;margin-top:0.3rem;">💡 <strong>Recommendation:</strong> {a.recommendation}</div>
+                        {trace_html}
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
-                if a.frame_ids and a.frame_ids[0] in frame_idx_map:
-                    fid = a.frame_ids[0]
-                    fpos = frame_idx_map[fid]
-                    thumb = _find_nearest_thumb(frames, fpos)
-                    if thumb is not None:
-                        with st.expander(f"Inspect Frame #{fid} ({a.rule_id})"):
-                            dets = _get_frame_detections(db_path, fid)
-                            overlay = _render_frame_overlay(frames[fpos], dets, zones, thumb)
-                            st.image(overlay, use_container_width=True)
+                ev_fids = (a.evidence_frame_ids if (flags.alert_evidence and a.evidence_frame_ids) else a.frame_ids)[:3]
+                valid_fids = [fid for fid in ev_fids if fid in frame_idx_map]
+                if valid_fids:
+                    exp_title = (
+                        f"🔍 Evidence & Reasoning Trace ({len(valid_fids)} frame{'s' if len(valid_fids) > 1 else ''}: {a.rule_id})"
+                        if flags.alert_evidence
+                        else f"Inspect Frame #{valid_fids[0]} ({a.rule_id})"
+                    )
+                    with st.expander(exp_title):
+                        if flags.alert_evidence and a.rule_trace:
+                            st.info(f"**Rule Values:** `{a.rule_trace}`  \n**Why it matters:** {a.why_it_matters or ''}")
+                        labels = ["First", "Peak", "Last"] if len(valid_fids) == 3 else ["First", "Latest"] if len(valid_fids) == 2 else ["Trigger"]
+                        cols_ev = st.columns(len(valid_fids))
+                        for idx_c, (efid, lbl_ev) in enumerate(zip(valid_fids, labels)):
+                            fpos = frame_idx_map[efid]
+                            thumb = _find_nearest_thumb(frames, fpos)
+                            with cols_ev[idx_c]:
+                                if thumb is not None:
+                                    dets = _get_frame_detections(db_path, efid)
+                                    overlay = _render_frame_overlay(frames[fpos], dets, zones, thumb)
+                                    st.image(overlay, use_container_width=True, caption=f"{lbl_ev} · Frame #{efid} ({frames[fpos]['ts'].strftime('%H:%M:%S')})")
+                                else:
+                                    st.caption(f"{lbl_ev} · Frame #{efid} (no image)")
 
     # --- TAB 2: EVENT LOG ---
     with tab_events:

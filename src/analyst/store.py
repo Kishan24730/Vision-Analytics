@@ -75,7 +75,10 @@ class AnalystStore:
                     track_id INTEGER,
                     message TEXT NOT NULL,
                     frame_ids_json TEXT NOT NULL,
-                    recommendation TEXT NOT NULL
+                    recommendation TEXT NOT NULL,
+                    evidence_frame_ids_json TEXT,
+                    rule_trace TEXT,
+                    why_it_matters TEXT
                 );
 
                 CREATE TABLE IF NOT EXISTS tracks (
@@ -109,6 +112,13 @@ class AnalystStore:
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(detections)").fetchall()}
             if "rgb_json" not in cols:
                 conn.execute("ALTER TABLE detections ADD COLUMN rgb_json TEXT")
+            alert_cols = {r["name"] for r in conn.execute("PRAGMA table_info(alerts)").fetchall()}
+            if "evidence_frame_ids_json" not in alert_cols:
+                conn.execute("ALTER TABLE alerts ADD COLUMN evidence_frame_ids_json TEXT")
+            if "rule_trace" not in alert_cols:
+                conn.execute("ALTER TABLE alerts ADD COLUMN rule_trace TEXT")
+            if "why_it_matters" not in alert_cols:
+                conn.execute("ALTER TABLE alerts ADD COLUMN why_it_matters TEXT")
 
     def clear(self) -> None:
         """Delete all rows across tables for clean idempotent rebuilds."""
@@ -202,8 +212,9 @@ class AnalystStore:
             conn.executemany(
                 """
                 INSERT OR REPLACE INTO alerts
-                (alert_id, ts, rule_id, severity, zone, track_id, message, frame_ids_json, recommendation)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (alert_id, ts, rule_id, severity, zone, track_id, message, frame_ids_json, recommendation,
+                 evidence_frame_ids_json, rule_trace, why_it_matters)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -216,6 +227,9 @@ class AnalystStore:
                         a.message,
                         json.dumps(a.frame_ids),
                         a.recommendation,
+                        json.dumps(a.evidence_frame_ids) if a.evidence_frame_ids else None,
+                        a.rule_trace,
+                        a.why_it_matters,
                     )
                     for a in alerts
                 ],
@@ -302,6 +316,9 @@ class AnalystStore:
 
     @staticmethod
     def _row_to_alert(row: sqlite3.Row) -> Alert:
+        keys = set(row.keys())
+        raw_ev = row["evidence_frame_ids_json"] if "evidence_frame_ids_json" in keys else None
+        ev_ids = json.loads(raw_ev) if raw_ev else []
         return Alert(
             alert_id=row["alert_id"],
             ts=datetime.fromisoformat(row["ts"]),
@@ -312,6 +329,9 @@ class AnalystStore:
             message=row["message"],
             frame_ids=json.loads(row["frame_ids_json"]),
             recommendation=row["recommendation"],
+            evidence_frame_ids=[int(fid) for fid in ev_ids],
+            rule_trace=row["rule_trace"] if "rule_trace" in keys else None,
+            why_it_matters=row["why_it_matters"] if "why_it_matters" in keys else None,
         )
 
     def frames_between(self, t_start: datetime, t_end: datetime) -> list[Frame]:
