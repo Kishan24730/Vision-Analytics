@@ -23,16 +23,13 @@ python run.py build --source text --scenario data/scenarios/night_loiter.json
 
 ## Video Source & License
 
-- **Clip:** `data/video/clip.mp4` (60.6 s, 1280x720 H.264, transcoded from original 1920x1080 WebM)
-- **Original Title:** *Distribuidor Vial San Antonio* (oblique aerial drone footage of highway overpass traffic in Mexico City)
-- **Author:** ProtoplasmaKid (Wikimedia Commons)
-- **Source URL:** https://commons.wikimedia.org/wiki/File:Distribuidor_Vial_San_Antonio.webm
-- **License:** CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0)
+- **Clip:** `data/video/clip.mp4` (89.2 s, 1280x720 H.264, transcoded from original 4K WebM)
+- **Original Title:** *Aerial views at night of Cork Container Terminal (CCT) in Ringaskiddy, County Cork, Ireland* (night-time drone patrol over loading dock, gatehouse, and vehicle parking bays)
+- **Author:** FILMING CORK (Wikimedia Commons)
+- **Source URL:** https://commons.wikimedia.org/wiki/File:Aerial_views_at_night_of_Cork_Container_Terminal_(CCT)_in_Ringaskiddy,_County_Cork,_Ireland.webm
+- **License:** CC BY 3.0 (https://creativecommons.org/licenses/by/3.0)
 
 ## Known Honest Perception Limitations
 
-- Standard COCO-pretrained `yolov8n` (`imgsz=640`, `conf=0.18`, CPU) with tuned 5-fps ByteTrack (`config/bytetrack.yaml`) reliably tracks foreground/midground vehicles at an oblique drone FOV, while still missing small distant vehicles on the upper overpass (~10-15 px) and occasional motorcycles/vehicles under tree shadow.
-- **20-frame hand-check (`frame_id` 0, 15, 30, ..., 285 at 3.0 s intervals across `clip.mp4`):**
-  - **18 / 20 frames** produced tracked detections (**62 total detections** across the 20 sampled frames; up to 7 simultaneous tracks per frame).
-  - **2 / 20 frames** (`frame_id` 45 and 255) returned 0 tracked detections when the foreground ramps briefly cleared while distant background vehicles remained too small for `imgsz=640`.
-  - **Takeaway:** Switching from a nadir top-down clip to an oblique aerial FOV and tuning ByteTrack `match_thresh=0.95` for 5 fps stride raised tracked detections from 183 to 967 (`305.61 ms/frame` on CPU), while production deployment for far-field targets would add VisDrone-fine-tuned weights or tiled inference (SAHI) — out of scope for this MVP.
+- Standard COCO-pretrained `yolov8n` (`imgsz=640`, `conf=0.18`, CPU) with tuned 5-fps ByteTrack (`config/bytetrack.yaml`) detects trucks, cars, buses, and occasional persons during night-time aerial patrols, while low-light shadows and high-altitude container-yard segments still cause missed detections on dark parked vehicles and distant personnel.
+- Furthermore, static 2D normalized polygons in `config/zones.yaml` do not move with the drone's camera pan (full map/homography projection is out of scope for MVP).
